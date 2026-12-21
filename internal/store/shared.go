@@ -42,12 +42,46 @@ func (s *Store) SharedAddresses(ctx context.Context) ([]domain.SharedAddress, er
 			})
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.loadCauses(ctx, out)
+}
+
+// loadCauses adds the stored collision causes to addrs (sorted by address,
+// as SharedAddresses returns them).
+func (s *Store) loadCauses(ctx context.Context, addrs []domain.SharedAddress) error {
+	index := make(map[netip.Addr]int, len(addrs))
+	for i, a := range addrs {
+		index[a.Addr] = i
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT addr, domain, kind, last_seen FROM shared_address_causes ORDER BY addr, domain, kind`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var addr string
+		var c domain.CollisionCause
+		var last int64
+		if err := rows.Scan(&addr, &c.Domain, &c.Kind, &last); err != nil {
+			return err
+		}
+		ip, err := netip.ParseAddr(addr)
+		if err != nil {
+			return fmt.Errorf("shared address %q: %w", addr, err)
+		}
+		if i, ok := index[ip]; ok {
+			c.LastSeen = unixOrZero(last)
+			addrs[i].Causes = append(addrs[i].Causes, c)
+		}
+	}
+	return rows.Err()
 }
 
 // writeShared applies the shared address table's changes: each upserted
-// address is written in full (its group rows replaced), deleted addresses
-// go with their group rows.
+// address is written in full (its group and cause rows replaced), deleted
+// addresses go with their group and cause rows.
 func writeShared(ctx context.Context, tx *sql.Tx, c domain.SharedChanges) error {
 	if len(c.Upserts)+len(c.Deletes) == 0 {
 		return nil
@@ -70,6 +104,17 @@ func writeShared(ctx context.Context, tx *sql.Tx, c domain.SharedChanges) error 
 		return err
 	}
 	defer group.Close()
+	clearCauses, err := tx.PrepareContext(ctx, `DELETE FROM shared_address_causes WHERE addr = ?`)
+	if err != nil {
+		return err
+	}
+	defer clearCauses.Close()
+	cause, err := tx.PrepareContext(ctx, `
+		INSERT INTO shared_address_causes (addr, domain, kind, last_seen) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer cause.Close()
 	del, err := tx.PrepareContext(ctx, `DELETE FROM shared_addresses WHERE addr = ?`)
 	if err != nil {
 		return err
@@ -85,6 +130,14 @@ func writeShared(ctx context.Context, tx *sql.Tx, c domain.SharedChanges) error 
 		}
 		for _, g := range a.Groups {
 			if _, err := group.ExecContext(ctx, addr, g.Group, unixOf(g.FirstSeen), unixOf(g.LastSeen), g.Sightings); err != nil {
+				return err
+			}
+		}
+		if _, err := clearCauses.ExecContext(ctx, addr); err != nil {
+			return err
+		}
+		for _, c := range a.Causes {
+			if _, err := cause.ExecContext(ctx, addr, c.Domain, c.Kind, unixOf(c.LastSeen)); err != nil {
 				return err
 			}
 		}
@@ -135,6 +188,63 @@ func (s *Store) SharedSummary(ctx context.Context) ([]SharedGroupStat, error) {
 			return nil, err
 		}
 		out = append(out, st)
+	}
+	return out, rows.Err()
+}
+
+// writeCollisions replaces the per-group collision causes.
+func writeCollisions(ctx context.Context, tx *sql.Tx, cs []domain.GroupCollision) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM shared_collisions`); err != nil {
+		return err
+	}
+	for _, c := range cs {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO shared_collisions (group_id, domain, kind, addresses, last_seen) VALUES (?, ?, ?, ?, ?)`,
+			c.Group, c.Domain, c.Kind, c.Addresses, unixOf(c.LastSeen)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// GroupCollisions is one group's collision causes from the last poll.
+type GroupCollisions struct {
+	Group domain.GroupID
+	Name  string
+	// Causes are most addresses first.
+	Causes []domain.GroupCollision
+}
+
+// Collisions returns, for every group by name, the collision causes the
+// last poll found (none when its addresses are not ambiguous).
+func (s *Store) Collisions(ctx context.Context) ([]GroupCollisions, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT g.id, g.name, c.domain, c.kind, c.addresses, c.last_seen
+		FROM groups g LEFT JOIN shared_collisions c ON c.group_id = g.id
+		ORDER BY g.name, g.id, c.addresses DESC, c.last_seen DESC, c.domain, c.kind`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []GroupCollisions
+	for rows.Next() {
+		var id domain.GroupID
+		var name string
+		var d, kind sql.NullString
+		var addrs, last sql.NullInt64
+		if err := rows.Scan(&id, &name, &d, &kind, &addrs, &last); err != nil {
+			return nil, err
+		}
+		if len(out) == 0 || out[len(out)-1].Group != id {
+			out = append(out, GroupCollisions{Group: id, Name: name})
+		}
+		if kind.Valid {
+			g := &out[len(out)-1]
+			g.Causes = append(g.Causes, domain.GroupCollision{
+				Group: id, Domain: d.String, Kind: domain.CollisionKind(kind.String),
+				Addresses: int(addrs.Int64), LastSeen: unixOrZero(last.Int64),
+			})
+		}
 	}
 	return out, rows.Err()
 }

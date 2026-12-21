@@ -97,6 +97,14 @@ func (t *Tracker[L]) SetLabel(key netdata.FlowKey, label L) {
 	}
 }
 
+// Relabel replaces the label of every tracked flow with fn's result.
+func (t *Tracker[L]) Relabel(fn func(key netdata.FlowKey, label L) L) {
+	for k, st := range t.prev {
+		st.label = fn(k, st.label)
+		t.prev[k] = st
+	}
+}
+
 // Len is the number of tracked flows.
 func (t *Tracker[L]) Len() int { return len(t.prev) }
 

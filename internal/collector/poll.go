@@ -84,9 +84,15 @@ func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker, sh
 		if matched {
 			match = &m
 		}
-		attr.Observe(e.Client, e.Time, match, e.Addresses)
+		// The cause of a collision is the registrable domain of the name the
+		// client asked for (webview.devvit.net → devvit.net).
+		var cause string
+		if (!matched || m.Class != domain.ClassStrong) && len(e.Chain) > 0 && len(e.Addresses) > 0 {
+			cause = catalogue.Registrable(e.Chain[0])
+		}
+		attr.Observe(e.Client, e.Time, match, cause, e.Addresses)
 		if !e.Filtered {
-			shared.Observe(e.Time, match, e.Addresses)
+			shared.Observe(e.Time, match, cause, e.Addresses)
 		}
 		if !matched {
 			continue

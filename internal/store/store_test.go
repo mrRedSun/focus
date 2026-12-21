@@ -89,7 +89,7 @@ func TestGroups(t *testing.T) {
 		t.Fatalf("duplicate suffix: %v", err)
 	}
 	// The failed update rolled back: Reddit keeps its domains.
-	if r, _ := s.GetGroup(ctx, groups[0].ID); len(r.Domains) != 5 {
+	if r, _ := s.GetGroup(ctx, groups[0].ID); len(r.Domains) != len(catalogue.Seed()[0].Domains) {
 		t.Fatalf("reddit domains after failed update = %d", len(r.Domains))
 	}
 	if _, err := s.CreateGroup(ctx, domain.Group{Name: "Reddit", Quota: yt.Quota, Detection: yt.Detection}, t0); !errors.Is(err, domain.ErrConflict) {

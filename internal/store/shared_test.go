@@ -23,9 +23,12 @@ func TestSharedAddressesSurviveReopen(t *testing.T) {
 		{Addr: b, OtherSeen: t0.Add(time.Hour), Groups: []domain.SharedSighting{
 			{Group: reddit, FirstSeen: t0, LastSeen: t0.Add(time.Minute), Sightings: 2},
 			{Group: youtube, FirstSeen: t0, LastSeen: t0, Sightings: 1},
+		}, Causes: []domain.CollisionCause{
+			{Domain: "devvit.net", Kind: domain.CollisionOther, LastSeen: t0},
+			{Domain: "youtube.com", Kind: domain.CollisionShared, LastSeen: t0},
 		}},
 		{Addr: a, SharedSeen: t0, Groups: []domain.SharedSighting{{Group: youtube, FirstSeen: t0, LastSeen: t0, Sightings: 7}}},
-		{Addr: c, OtherSeen: t0},
+		{Addr: c, OtherSeen: t0, Causes: []domain.CollisionCause{{Domain: "example.org", Kind: domain.CollisionOther, LastSeen: t0}}},
 	}
 	summary := []domain.SharedGroupCount{{Group: reddit, Exclusive: 3, Ambiguous: 1}}
 	status := domain.CollectorStatus{LastPollAt: t0, LastSuccessAt: t0, SharedSize: 3, SharedDropped: 4, SharedBytes: 5}
@@ -33,7 +36,8 @@ func TestSharedAddressesSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A later poll rewrites b with fewer groups and deletes c.
-	b2 := domain.SharedAddress{Addr: b, OtherSeen: t0.Add(2 * time.Hour), Groups: rows[0].Groups[:1]}
+	b2 := domain.SharedAddress{Addr: b, OtherSeen: t0.Add(2 * time.Hour), Groups: rows[0].Groups[:1],
+		Causes: []domain.CollisionCause{{Domain: "devvit.net", Kind: domain.CollisionOther, LastSeen: t0.Add(time.Hour)}}}
 	if err := s.CommitPoll(ctx, PollCommit{Shared: domain.SharedChanges{Upserts: []domain.SharedAddress{b2}, Deletes: []netip.Addr{c}}, SharedSummary: summary, Status: status}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,9 +56,11 @@ func TestSharedAddressesSurviveReopen(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after reopen:\n got %+v\nwant %+v", got, want)
 	}
-	var orphans int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM shared_address_groups WHERE addr = ?`, c.String()).Scan(&orphans); err != nil || orphans != 0 {
-		t.Fatalf("group rows of a deleted address: %d %v", orphans, err)
+	for _, table := range []string{"shared_address_groups", "shared_address_causes"} {
+		var orphans int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE addr = ?`, c.String()).Scan(&orphans); err != nil || orphans != 0 {
+			t.Fatalf("%s rows of a deleted address: %d %v", table, orphans, err)
+		}
 	}
 	stats, err := s.SharedSummary(ctx)
 	if err != nil || len(stats) != 2 || stats[0].Name != "Reddit" || stats[0].Exclusive != 3 || stats[0].Ambiguous != 1 ||
@@ -64,6 +70,35 @@ func TestSharedAddressesSurviveReopen(t *testing.T) {
 	st, _ := s.CollectorStatus(ctx)
 	if st.SharedSize != 3 || st.SharedDropped != 4 || st.SharedBytes != 5 {
 		t.Fatalf("status = %+v", st)
+	}
+}
+
+func TestCollisionsAreReplacedEveryPoll(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	groups := seed(t, s)
+	reddit := groups[0].ID
+	first := []domain.GroupCollision{
+		{Group: reddit, Domain: "example.org", Kind: domain.CollisionOther, Addresses: 1, LastSeen: t0.Add(time.Hour)},
+		{Group: reddit, Domain: "devvit.net", Kind: domain.CollisionOther, Addresses: 4, LastSeen: t0},
+		{Group: reddit, Domain: "", Kind: domain.CollisionShared, Addresses: 2, LastSeen: t0},
+	}
+	if err := s.CommitPoll(ctx, PollCommit{Collisions: first}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Collisions(ctx)
+	if err != nil || len(got) != 2 || got[0].Name != "Reddit" || got[1].Name != "YouTube" || len(got[1].Causes) != 0 {
+		t.Fatalf("collisions = %+v %v", got, err)
+	}
+	want := []domain.GroupCollision{first[1], first[2], first[0]} // most addresses first
+	if !reflect.DeepEqual(got[0].Causes, want) {
+		t.Fatalf("reddit causes:\n got %+v\nwant %+v", got[0].Causes, want)
+	}
+	if err := s.CommitPoll(ctx, PollCommit{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Collisions(ctx); len(got[0].Causes) != 0 {
+		t.Fatalf("after an empty poll = %+v", got)
 	}
 }
 
@@ -150,8 +185,9 @@ func TestMigrationFromVersion2(t *testing.T) {
 	if shared, err := s.SharedAddresses(ctx); err != nil || len(shared) != 0 {
 		t.Fatalf("shared after migration = %+v %v", shared, err)
 	}
+	files, _ := migrationFiles()
 	var version int
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != 3 {
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != len(files) {
 		t.Fatalf("version = %d %v", version, err)
 	}
 }

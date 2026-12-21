@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mrRedSun/focus/internal/attribution"
+	"github.com/mrRedSun/focus/internal/catalogue"
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/flows"
 	"github.com/mrRedSun/focus/internal/netdata"
@@ -65,10 +66,13 @@ const (
 	// rebuild the in-memory attribution table.
 	rewindBytes = 1 << 20
 	// maxAttribution bounds the attribution table.
-	maxAttribution   = 200_000
-	rawRetention     = 30 * 24 * 60
-	chargedRetention = 366 * 24 * 60
-	pruneEvery       = time.Hour
+	maxAttribution = 200_000
+	// collisionsPerGroup is how many collision causes per group the
+	// Collector page shows.
+	collisionsPerGroup = 10
+	rawRetention       = 30 * 24 * 60
+	chargedRetention   = 366 * 24 * 60
+	pruneEvery         = time.Hour
 )
 
 // Collector runs the poll loop. Poll must not be called concurrently;
@@ -91,8 +95,12 @@ type Collector struct {
 	// since the collector started.
 	sharedBytes int64
 	// strongNames is each group's strong suffixes at the last poll, so the
-	// shared table forgets a group whose strong names changed.
-	strongNames map[domain.GroupID]string
+	// shared table forgets a group that lost one.
+	strongNames map[domain.GroupID]map[string]bool
+	// catalogue is the whole catalogue at the last poll (group, suffix and
+	// class of every rule), so remembered collisions are healed when it
+	// changes; empty before the first poll.
+	catalogue string
 
 	started   bool
 	request   router.Cursor
@@ -167,15 +175,15 @@ func (c *Collector) Poll(ctx context.Context) error {
 	c.neighbors = neighbors
 	c.mu.Unlock()
 
-	c.forgetChangedGroups(groups)
-	p := newPollState(groups, c.settings, neighbors)
-	read := snap.QuerylogLines(c.aligned)
-	p.ingestQuerylog(read.Lines, c.attr, c.shared)
-	conntrack, cres := netdata.ParseConntrack(snap.Conntrack)
 	var fallback *attribution.SharedTable
 	if c.settings.SharedFallback {
 		fallback = c.shared
 	}
+	p := newPollState(groups, c.settings, neighbors)
+	c.applyCatalogue(groups, p.cat, snap.Now, fallback)
+	read := snap.QuerylogLines(c.aligned)
+	p.ingestQuerylog(read.Lines, c.attr, c.shared)
+	conntrack, cres := netdata.ParseConntrack(snap.Conntrack)
 	update := p.ingestFlows(conntrack, snap.Now, c.flows, c.attr, fallback, c.pending)
 	c.attr.Prune(snap.Now)
 	c.shared.Prune(snap.Now)
@@ -196,6 +204,7 @@ func (c *Collector) Poll(ctx context.Context) error {
 	commit := store.PollCommit{
 		Sightings: sightings, Usage: usage, Status: status,
 		Shared: c.shared.Changes(), SharedSummary: c.shared.Summary(snap.Now),
+		Collisions: c.shared.Collisions(snap.Now, collisionsPerGroup),
 	}
 	if err := c.store.CommitPoll(ctx, commit); err != nil {
 		return fmt.Errorf("store poll: %w", err)
@@ -237,29 +246,69 @@ func (c *Collector) resume(ctx context.Context) error {
 	return nil
 }
 
-// forgetChangedGroups drops the shared sightings of a group whose strong
-// names changed since the last poll (or that no longer exists): they were
-// learned from names that no longer belong to it.
-func (c *Collector) forgetChangedGroups(groups []domain.Group) {
-	names := make(map[domain.GroupID]string, len(groups))
+// applyCatalogue brings both attribution tables in line with the groups
+// of this poll.
+//
+// A group that lost a strong suffix since the last poll (or no longer
+// exists) has its shared sightings forgotten: they may have been learned
+// from names that no longer belong to it. Adding names keeps them.
+//
+// When anything in the catalogue changed, and on the first poll after a
+// start (an edit just before a restart), remembered collisions whose cause
+// is now a strong name are healed in both tables, so adding a missing
+// domain to its group takes effect at the next poll. Live flows that stuck
+// as ambiguous are then judged again at now: they take the fresh result
+// unless it is Unknown (a long flow whose DNS entry expired stays
+// ambiguous).
+func (c *Collector) applyCatalogue(groups []domain.Group, cat *catalogue.Catalogue, now time.Time, fallback *attribution.SharedTable) {
+	strong := make(map[domain.GroupID]map[string]bool, len(groups))
+	var rules []string
 	for _, g := range groups {
-		var strong []string
+		names := map[string]bool{}
 		for _, d := range g.Domains {
+			rules = append(rules, fmt.Sprintf("%d %s %s", g.ID, d.Suffix, d.Class))
 			if d.Class == domain.ClassStrong {
-				strong = append(strong, d.Suffix)
+				names[d.Suffix] = true
 			}
 		}
-		slices.Sort(strong)
-		names[g.ID] = strings.Join(strong, " ")
+		strong[g.ID] = names
 	}
 	if c.strongNames != nil {
 		for id, before := range c.strongNames {
-			if now, ok := names[id]; !ok || now != before {
+			now, ok := strong[id]
+			if !ok || !subset(before, now) {
 				c.shared.Forget(id)
 			}
 		}
 	}
-	c.strongNames = names
+	c.strongNames = strong
+	slices.Sort(rules)
+	if all := strings.Join(rules, "\n"); all != c.catalogue {
+		c.catalogue = all
+		n := c.attr.Heal(cat) + c.shared.Heal(cat)
+		if n == 0 {
+			return
+		}
+		c.log.Info("catalogue now covers collision causes; healed", "causes", n)
+		c.flows.Relabel(func(k netdata.FlowKey, memo attribution.Result) attribution.Result {
+			if memo.Status != attribution.Ambiguous {
+				return memo
+			}
+			if fresh := classify(attribution.Result{}, k, now, c.attr, fallback); fresh.Status != attribution.Unknown {
+				return fresh
+			}
+			return memo
+		})
+	}
+}
+
+func subset(a, b map[string]bool) bool {
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Collector) recordFailure(ctx context.Context, start time.Time, err error) {

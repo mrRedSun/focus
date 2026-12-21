@@ -76,3 +76,59 @@ func TestFirstGroupWinsDuplicateSuffix(t *testing.T) {
 		t.Fatalf("got group %d", m.Group)
 	}
 }
+
+func TestCovers(t *testing.T) {
+	c := seeded(t)
+	tests := []struct {
+		name   string
+		wantOK bool
+		want   domain.Class
+	}{
+		{"reddit.com", true, domain.ClassStrong},
+		{"Reddit.COM.", true, domain.ClassStrong},
+		// music.youtube.com is an exempt marker under youtube.com, so not
+		// every youtube.com name is shared.
+		{"youtube.com", false, ""},
+		{"ytimg.com", true, domain.ClassShared},
+		// googleapis.com itself is not in the catalogue.
+		{"googleapis.com", false, ""},
+		{"example.com", false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, ok := c.Covers(tt.name)
+			if ok != tt.wantOK || m.Class != tt.want {
+				t.Fatalf("Covers(%q) = %+v, %v; want class %q ok %v", tt.name, m, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestRegistrable(t *testing.T) {
+	tests := map[string]string{
+		"webview.devvit.net":                "devvit.net",
+		"Example-Webview.DEVVIT.net.":       "devvit.net",
+		"www.bbc.co.uk":                     "bbc.co.uk",
+		"devvit.net":                        "devvit.net",
+		"x.dualstack.reddit.map.fastly.net": "reddit.map.fastly.net", // map.fastly.net is a public suffix
+		"co.uk":                             "co.uk",
+		"localhost":                         "localhost",
+	}
+	for in, want := range tests {
+		if got := Registrable(in); got != want {
+			t.Errorf("Registrable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSeedSuffixesAreUnique(t *testing.T) {
+	seen := map[string]string{}
+	for _, g := range Seed() {
+		for _, d := range g.Domains {
+			if other, dup := seen[d.Suffix]; dup {
+				t.Fatalf("%s is in %s and %s", d.Suffix, other, g.Name)
+			}
+			seen[d.Suffix] = g.Name
+		}
+	}
+}

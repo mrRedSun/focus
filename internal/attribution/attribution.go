@@ -53,8 +53,16 @@ type key struct {
 
 type entry struct {
 	strong map[domain.GroupID]time.Time // expiry per group
-	other  time.Time                    // expiry of any non-strong sighting
+	// other is the expiry of non-strong sightings whose cause is not in
+	// causes (evicted, or a name without a registrable domain).
+	other time.Time
+	// causes are the latest distinct causes of non-strong sightings, with
+	// their expiry.
+	causes causeList
 }
+
+// otherUntil is when the entry's last non-strong sighting expires.
+func (e *entry) otherUntil() time.Time { return maxTime(e.other, e.causes.latest("")) }
 
 // Tracker holds the attribution table. It is not safe for concurrent use;
 // the collector owns it.
@@ -74,8 +82,10 @@ func New(minHold time.Duration, maxEntries int) *Tracker {
 // Observe records the addresses of one answer. match is nil when no name
 // on the chain is in the catalogue. Only strong matches make an address
 // countable; any other sighting (shared, exempt-marker or outside the
-// catalogue) counts as "other" for the collision rule.
-func (t *Tracker) Observe(client netip.Addr, at time.Time, match *catalogue.Match, addrs []querylog.Address) {
+// catalogue) counts as "other" for the collision rule, and cause (the
+// registrable domain of the question name) is kept as its cause so a later
+// catalogue change can heal it (see Heal).
+func (t *Tracker) Observe(client netip.Addr, at time.Time, match *catalogue.Match, cause string, addrs []querylog.Address) {
 	for _, a := range addrs {
 		k := key{client: client, addr: a.IP}
 		e, ok := t.entries[k]
@@ -88,17 +98,42 @@ func (t *Tracker) Observe(client netip.Addr, at time.Time, match *catalogue.Matc
 			t.entries[k] = e
 		}
 		expires := at.Add(max(a.TTL, t.minHold))
-		if match != nil && match.Class == domain.ClassStrong {
+		switch {
+		case match != nil && match.Class == domain.ClassStrong:
 			if e.strong == nil {
 				e.strong = map[domain.GroupID]time.Time{}
 			}
 			if expires.After(e.strong[match.Group]) {
 				e.strong[match.Group] = expires
 			}
-		} else if expires.After(e.other) {
-			e.other = expires
+		case cause == "":
+			e.other = maxTime(e.other, expires)
+		default:
+			if old, evicted := e.causes.add(cause, causeOf(match), expires); evicted {
+				e.other = maxTime(e.other, old.at)
+			}
 		}
 	}
+}
+
+// Heal applies a catalogue change to remembered collisions: a non-strong
+// sighting whose cause the catalogue now covers as a strong name of group G
+// becomes a G sighting with the same expiry, as if it had been looked up
+// after the change. So adding a missing domain to its group fixes
+// attribution at once instead of after the hold. Sightings without a kept
+// cause stay as they are. It returns how many causes were healed.
+func (t *Tracker) Heal(cat *catalogue.Catalogue) int {
+	h := newHealer(cat)
+	n := 0
+	for _, e := range t.entries {
+		n += h.heal(&e.causes, func(g domain.GroupID, at time.Time) {
+			if e.strong == nil {
+				e.strong = map[domain.GroupID]time.Time{}
+			}
+			e.strong[g] = maxTime(e.strong[g], at)
+		})
+	}
+	return n
 }
 
 // Lookup classifies a flow from client to addr at time at.
@@ -117,7 +152,7 @@ func (t *Tracker) Lookup(client, addr netip.Addr, at time.Time) Result {
 		return Result{}
 	}
 	slices.Sort(groups)
-	if len(groups) > 1 || e.other.After(at) {
+	if len(groups) > 1 || e.otherUntil().After(at) {
 		return Result{Status: Ambiguous, Groups: groups}
 	}
 	return Result{Status: Strong, Groups: groups}
@@ -131,7 +166,8 @@ func (t *Tracker) Prune(at time.Time) {
 				delete(e.strong, g)
 			}
 		}
-		if len(e.strong) == 0 && !e.other.After(at) {
+		e.causes.prune(at)
+		if len(e.strong) == 0 && !e.otherUntil().After(at) {
 			delete(t.entries, k)
 		}
 	}

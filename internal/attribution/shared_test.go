@@ -134,7 +134,7 @@ func TestSharedLookup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tb := NewShared(sharedSettings())
 			for _, o := range tt.observed {
-				tb.Observe(t0.Add(o.after), o.match, addrs(time.Minute, o.ip))
+				tb.Observe(t0.Add(o.after), o.match, "", addrs(time.Minute, o.ip))
 			}
 			got := tb.Lookup(tt.ip, t0.Add(tt.at))
 			if got.Status != tt.wantStatus || !slices.Equal(got.Groups, tt.wantGroups) {
@@ -149,14 +149,14 @@ func TestSharedLookup(t *testing.T) {
 
 func TestSharedRereadDoesNotCountTwice(t *testing.T) {
 	tb := NewShared(sharedSettings())
-	tb.Observe(t0, reddit, addrs(time.Minute, fastly))
+	tb.Observe(t0, reddit, "", addrs(time.Minute, fastly))
 	// The same line again (a query-log rewind after a restart).
-	tb.Observe(t0, reddit, addrs(time.Minute, fastly))
+	tb.Observe(t0, reddit, "", addrs(time.Minute, fastly))
 	if r := tb.Lookup(fastly, t0); r.Status != Ambiguous {
 		t.Fatalf("one sighting read twice counted as two: %+v", r)
 	}
 	// An older line arriving late moves first_seen back but adds nothing.
-	tb.Observe(t0.Add(-time.Hour), reddit, addrs(time.Minute, fastly))
+	tb.Observe(t0.Add(-time.Hour), reddit, "", addrs(time.Minute, fastly))
 	c := tb.Changes()
 	if len(c.Upserts) != 1 || c.Upserts[0].Groups[0].Sightings != 1 || !c.Upserts[0].Groups[0].FirstSeen.Equal(t0.Add(-time.Hour)) {
 		t.Fatalf("changes = %+v", c)
@@ -165,10 +165,10 @@ func TestSharedRereadDoesNotCountTwice(t *testing.T) {
 
 func TestSharedPruneAndChanges(t *testing.T) {
 	tb := NewShared(sharedSettings())
-	tb.Observe(t0, reddit, addrs(time.Minute, fastly))
-	tb.Observe(t0.Add(time.Minute), reddit, addrs(time.Minute, fastly))
-	tb.Observe(t0.Add(10*day), nil, addrs(time.Minute, video))
-	tb.Observe(t0.Add(10*day), nil, addrs(time.Minute, fastly))
+	tb.Observe(t0, reddit, "", addrs(time.Minute, fastly))
+	tb.Observe(t0.Add(time.Minute), reddit, "", addrs(time.Minute, fastly))
+	tb.Observe(t0.Add(10*day), nil, "", addrs(time.Minute, video))
+	tb.Observe(t0.Add(10*day), nil, "", addrs(time.Minute, fastly))
 
 	c := tb.Changes()
 	if len(c.Upserts) != 2 || len(c.Deletes) != 0 {
@@ -213,10 +213,10 @@ func TestSharedTableIsBounded(t *testing.T) {
 	s := sharedSettings()
 	s.MaxEntries = 2
 	tb := NewShared(s)
-	tb.Observe(t0, reddit, addrs(time.Minute, fastly, video))
-	tb.Observe(t0, nil, addrs(time.Minute, netip.MustParseAddr("198.51.100.1")))
+	tb.Observe(t0, reddit, "", addrs(time.Minute, fastly, video))
+	tb.Observe(t0, nil, "", addrs(time.Minute, netip.MustParseAddr("198.51.100.1")))
 	// Known addresses still take sightings when the table is full.
-	tb.Observe(t0.Add(time.Minute), reddit, addrs(time.Minute, fastly))
+	tb.Observe(t0.Add(time.Minute), reddit, "", addrs(time.Minute, fastly))
 	if tb.Len() != 2 || tb.Dropped() != 1 {
 		t.Fatalf("len %d dropped %d", tb.Len(), tb.Dropped())
 	}
@@ -227,9 +227,9 @@ func TestSharedTableIsBounded(t *testing.T) {
 
 func TestSharedLoadRestoresStateAndTrimsToTheLimit(t *testing.T) {
 	src := NewShared(sharedSettings())
-	src.Observe(t0, reddit, addrs(time.Minute, fastly))
-	src.Observe(t0.Add(time.Minute), reddit, addrs(time.Minute, fastly))
-	src.Observe(t0, nil, addrs(time.Minute, video))
+	src.Observe(t0, reddit, "", addrs(time.Minute, fastly))
+	src.Observe(t0.Add(time.Minute), reddit, "", addrs(time.Minute, fastly))
+	src.Observe(t0, nil, "", addrs(time.Minute, video))
 	rows := src.Changes().Upserts
 
 	s := sharedSettings()
@@ -248,10 +248,10 @@ func TestSharedForgetAndSummary(t *testing.T) {
 	tb := NewShared(sharedSettings())
 	other := netip.MustParseAddr("198.51.100.1")
 	for _, after := range []time.Duration{0, time.Minute} {
-		tb.Observe(t0.Add(after), reddit, addrs(time.Minute, fastly, other))
-		tb.Observe(t0.Add(after), youtube, addrs(time.Minute, video))
+		tb.Observe(t0.Add(after), reddit, "", addrs(time.Minute, fastly, other))
+		tb.Observe(t0.Add(after), youtube, "", addrs(time.Minute, video))
 	}
-	tb.Observe(t0, nil, addrs(time.Minute, other)) // ambiguous for Reddit
+	tb.Observe(t0, nil, "", addrs(time.Minute, other)) // ambiguous for Reddit
 	got := tb.Summary(t0.Add(time.Hour))
 	want := []domain.SharedGroupCount{{Group: 1, Exclusive: 1, Ambiguous: 1}, {Group: 2, Exclusive: 1}}
 	if !slices.Equal(got, want) {

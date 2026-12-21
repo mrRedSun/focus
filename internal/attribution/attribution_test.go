@@ -136,7 +136,7 @@ func TestLookup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tr := New(15*time.Minute, 1000)
 			for _, o := range tt.observed {
-				tr.Observe(o.client, t0.Add(o.after), o.match, addrs(o.ttl, o.ip))
+				tr.Observe(o.client, t0.Add(o.after), o.match, "", addrs(o.ttl, o.ip))
 			}
 			got := tr.Lookup(tt.client, tt.ip, t0.Add(tt.at))
 			if got.Status != tt.wantStatus || !slices.Equal(got.Groups, tt.wantGroups) {
@@ -148,8 +148,8 @@ func TestLookup(t *testing.T) {
 
 func TestPruneDropsExpiredEntries(t *testing.T) {
 	tr := New(15*time.Minute, 1000)
-	tr.Observe(phone, t0, reddit, addrs(time.Second, fastly))
-	tr.Observe(phone, t0, nil, addrs(time.Hour, video))
+	tr.Observe(phone, t0, reddit, "", addrs(time.Second, fastly))
+	tr.Observe(phone, t0, nil, "", addrs(time.Hour, video))
 	tr.Prune(t0.Add(16 * time.Minute))
 	if tr.Len() != 1 {
 		t.Fatalf("len = %d, want 1", tr.Len())
@@ -161,13 +161,13 @@ func TestPruneDropsExpiredEntries(t *testing.T) {
 
 func TestTableIsBounded(t *testing.T) {
 	tr := New(15*time.Minute, 2)
-	tr.Observe(phone, t0, reddit, addrs(time.Second, fastly, video))
-	tr.Observe(phone, t0, nil, addrs(time.Second, netip.MustParseAddr("198.51.100.1")))
+	tr.Observe(phone, t0, reddit, "", addrs(time.Second, fastly, video))
+	tr.Observe(phone, t0, nil, "", addrs(time.Second, netip.MustParseAddr("198.51.100.1")))
 	if tr.Len() != 2 || tr.Dropped() != 1 {
 		t.Fatalf("len %d dropped %d", tr.Len(), tr.Dropped())
 	}
 	// Once the old entries expire there is room again.
-	tr.Observe(phone, t0.Add(20*time.Minute), nil, addrs(time.Second, netip.MustParseAddr("198.51.100.1")))
+	tr.Observe(phone, t0.Add(20*time.Minute), nil, "", addrs(time.Second, netip.MustParseAddr("198.51.100.1")))
 	if tr.Len() != 1 || tr.Dropped() != 1 {
 		t.Fatalf("after expiry: len %d dropped %d", tr.Len(), tr.Dropped())
 	}
