@@ -1,0 +1,44 @@
+# focus configuration. Copy to config.yaml next to compose.yaml and edit.
+# Every key can be overridden with an environment variable (see README).
+# No secrets live here: the router key is a separate file.
+
+listen: ":8080"
+database: /data/focus.db
+# Timezone of the daily quota reset and of the dashboard's days.
+timezone: Europe/Berlin
+# How often the router is polled (20s to 120s).
+poll_interval: 60s
+
+router:
+  host: router.example
+  port: 22
+  # OpenWrt's dropbear normally only allows root; the forced command limits
+  # what the key can do (see README, "Router agent").
+  user: root
+  # Private key whose public half is installed on the router with
+  # command="/usr/libexec/focus-agent",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding
+  key_file: /run/secrets/focus_router_key
+  # The router's SSH host public key (pinned; no TOFU). Get it with
+  #   ssh-keyscan -t ed25519 router.example
+  known_host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPLACEHOLDERPLACEHOLDERPLACEHOLDERPLAC"
+  timeout: 30s
+
+networks:
+  # Client networks whose flows and DNS queries count.
+  clients: [192.168.0.0/16, 10.0.0.0/8]
+  # WireGuard peers are identified by their tunnel address instead of a MAC.
+  wireguard: [10.99.0.0/24]
+
+proxy:
+  # Only these peers may assert Remote-User and X-Forwarded-For
+  # (the reverse proxy running forward-auth).
+  trusted_cidrs: [172.16.0.0/12]
+
+attribution:
+  # How long a resolved address stays attributed after its last lookup
+  # (at least the DNS TTL).
+  min_hold: 15m
+
+notifier:
+  # Reserved for warnings in phase 3; not used in shadow mode.
+  url: ""

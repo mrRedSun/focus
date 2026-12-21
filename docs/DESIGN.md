@@ -145,17 +145,23 @@ A device-minute is **active** for a group when, in that minute:
   initial default 300 KB), **and**
 - the device is not in an exempt mode (below).
 
-Exempt mode (YouTube Music / background audio), evaluated per device-minute:
+Exempt mode (YouTube Music / background audio), evaluated per device-minute.
+Bitrate decides: only minutes inside the audio band (strong bytes ≤
+`audio_max_bytes_per_min`, initial 2 MB; the band is off when 0) can be
+exempt, and they are when
 
-- an `exempt-marker` name was looked up by the device within
-  `exempt_marker_window` (default 10 min), **and** no non-exempt `shared`
-  presence name (`www.youtube.com`, `m.youtube.com`, `youtubei.googleapis.com`
-  …) was looked up in the same minute; **or**
-- the minute's strong bytes are inside the audio band
-  (`audio_max_bytes_per_min`, initial 2 MB) **and** no shared-class lookup
-  for the group happened in the last `foreground_window` (default 3 min).
-  Video in the foreground keeps looking up thumbnails and API names, audio in
-  the background does not.
+- an `exempt-marker` name (`music.youtube.com`) was looked up by the device
+  within `exempt_marker_window` (default 10 min). Shared-class lookups are
+  ignored in this case: the YouTube Music app itself keeps looking up
+  `youtubei.googleapis.com` and `*.ytimg.com` (album art) while it plays;
+  **or**
+- without a recent marker, no shared-class lookup for the group happened in
+  the last `foreground_window` (default 3 min). Video in the foreground keeps
+  looking up thumbnails and API names, audio in the background does not.
+
+Video above the audio band always counts, marker or not. (Revised during
+phase 1 from "marker AND no shared lookup in the same minute", which would
+never hold while the music app runs.)
 
 Both thresholds are calibrated in shadow mode; the rule set is data, not
 code, so it can be tuned per group.
@@ -259,3 +265,77 @@ only.
 3. Enforcement: router `apply`, AdGuard local filter, nft table, conntrack
    kill, warnings, override for the owner (end a block early from the
    dashboard; logged).
+
+## Decisions made during phase 1
+
+Choices the design left open, taken while building shadow mode.
+
+- **Snapshot frame.** Text sections end at the next `@@` marker line; query
+  log parts are length-framed (`@@querylog <rotated|current> <inode> <size>
+  <offset> <length>` followed by exactly `<length>` bytes and a newline), so
+  partial lines and marker-like text cannot break the frame. The agent copies
+  each part through a temporary file in `/tmp` to know its exact length, and
+  reads inode and size from the open descriptor (`/proc/self/fd/3`) so they
+  match the bytes it sends.
+- **Query log cursor.** Inode `0` means "no cursor": the agent sends the
+  newest 8 MiB and the server drops the first partial line. The server only
+  advances the cursor past complete lines; a trailing partial line is re-read
+  next time. A capped rotated part keeps the cursor in the old file. After a
+  restart the collector re-reads the last 1 MiB to rebuild the in-memory
+  attribution table (lookup flags are idempotent, so this does not double
+  count).
+- **The agent's query log read must seek.** BusyBox `tail -c +N` reads the
+  file from the start: on the router with a 436 MB `querylog.json` one
+  snapshot took 2.9 s wall and 1.1 s system CPU, every poll. The agent reads
+  with `dd bs=65536 skip=<offset/65536> | tail -c +<offset%65536+1> | head -c
+  <limit>`, which seeks (0.00 s on the same router) and returns the same
+  bytes; the router tests compare both at offset 0, inside a block, on block
+  boundaries and at EOF, under dash and BusyBox ash.
+- **Agent paths** are fixed in the script; `FOCUS_*` environment overrides
+  exist for the tests only (SSH servers must not accept client environment).
+- **Collision rule.** Any non-strong sighting of an address for the same
+  client within its hold window — a name outside the catalogue, a shared
+  front-end name or an exempt-marker name — or strong sightings for two
+  groups make the address ambiguous. Ambiguous bytes are stored per minute
+  but never count.
+- **Attribution sticks to the flow.** A flow takes the first lookup result
+  that is not unknown and keeps it (group, strong or ambiguous) until it
+  leaves conntrack, so an hour-long video or a kept-open app connection
+  counts after its DNS entry's hold expires. A later lookup can only turn a
+  strong flow ambiguous (a collision or a second group), never back. A flow
+  first seen while unknown is classified once a new answer attributes it and
+  counts from then on. The classification is stored with the flow tracker's
+  per-flow state, so it is bounded by the conntrack table and dropped when
+  the flow disappears or its tuple is reused (counter going backwards).
+- **Bytes over time.** A flow's delta is spread over the minutes between the
+  two polls in proportion to their overlap, so a 120 s poll fills both
+  minutes. Polls more than three intervals apart start a new baseline
+  instead of charging the whole gap. A flow first seen after a baseline is
+  charged in full.
+- **Exempt mode** applies only to minutes that reach the active threshold
+  and stay inside the audio band (see "Active minutes"). Shared and
+  exempt-marker lookups are stored as per-minute flags; with
+  `audio_max_bytes_per_min` at 0 (Reddit) nothing is ever exempt.
+- **Recompute.** Every poll re-derives the last 60 minutes (device
+  outcomes, charged minutes, would-be blocks). Replay uses the same code for
+  any range of up to 31 days, with current group settings and device owners.
+- **Quota history.** Daily quotas replay from the start of the quota day;
+  rolling quotas replay from max(24 h, window + block) before the range, so
+  earlier blocks and their window restarts are included. Minutes inside a
+  rolling would-be block are ignored, as an enforced block would have
+  prevented them. Days on the dashboard and in History are local calendar
+  days (midnight to midnight, like Screen Time), while the daily quota day
+  starts at `reset_at`.
+- **Device identity.** LAN devices by MAC (kind `wifi`, which also covers
+  wired clients), WireGuard peers by tunnel address. Devices are created when
+  they first show catalogue activity, or when claimed.
+- **Seeded groups.** Reddit (daily 30 min) and YouTube (daily 60 min) with
+  the design's domains; `m.youtube.com` is covered by the `youtube.com`
+  suffix. Suffixes are unique across groups. Limits are placeholders for
+  calibration.
+- **Readiness** uses the stored last-success time, so it survives restarts.
+- **Toolchain.** `go 1.26.5` (newest installed) with `toolchain go1.26.12`,
+  because govulncheck reports standard-library vulnerabilities fixed after
+  1.26.5. The dashboard uses TypeScript 6.0 because typescript-eslint does not
+  support TypeScript 7 yet.
+

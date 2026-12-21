@@ -1,0 +1,33 @@
+export type DomainClass = "strong" | "shared" | "exempt_marker";
+export type QuotaModel = "daily" | "rolling";
+
+export interface DomainRule {
+  suffix: string;
+  class: DomainClass;
+}
+
+export interface Detection {
+  active_bytes_per_min: number;
+  audio_max_bytes_per_min: number;
+  exempt_marker_window_min: number;
+  foreground_window_min: number;
+  gap_bridge_min: number;
+}
+
+export interface Quota {
+  model: QuotaModel;
+  limit_min: number;
+  reset_at: string;
+  window_min: number;
+  block_min: number;
+}
+
+export interface Group {
+  id: number;
+  name: string;
+  domains: DomainRule[];
+  detection: Detection;
+  quota: Quota;
+}
+
+export type GroupInput = Omit<Group, "id">;

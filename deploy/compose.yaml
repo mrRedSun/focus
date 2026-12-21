@@ -1,0 +1,40 @@
+# Docker Compose deployment for focus. See README.md, "Deploy".
+#
+# Pin the image to a commit tag and digest from a green CI run on main:
+#   ghcr.io/mrredsun/focus:sha-<commit>@sha256:<digest>
+services:
+  focus:
+    image: ${FOCUS_IMAGE:?set FOCUS_IMAGE to ghcr.io/mrredsun/focus:sha-<commit>@sha256:<digest>}
+    restart: unless-stopped
+    command: ["serve", "-config", "/etc/focus/config.yaml"]
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - focus-data:/data
+      - ./config.yaml:/etc/focus/config.yaml:ro
+    secrets:
+      - source: focus_router_key
+        target: /run/secrets/focus_router_key
+    # The dashboard must only be reachable through the forward-auth proxy.
+    # Attach the service to the proxy's network instead of publishing a port.
+    networks: [proxy]
+    stop_grace_period: 15s
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  focus-data:
+
+secrets:
+  focus_router_key:
+    file: ./secrets/focus_router_key
+
+networks:
+  proxy:
+    external: true

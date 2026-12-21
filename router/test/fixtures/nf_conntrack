@@ -1,0 +1,4 @@
+ipv4     2 tcp      6 431999 ESTABLISHED src=10.20.0.20 dst=198.51.100.10 sport=51000 dport=443 packets=10 bytes=1200 src=198.51.100.10 dst=203.0.113.6 sport=443 dport=51000 packets=20 bytes=250000 [ASSURED] mark=0 zone=0 use=2
+ipv4     2 udp      17 160 src=10.1.0.2 dst=198.51.100.54 sport=24133 dport=443 packets=1 bytes=342 src=198.51.100.54 dst=203.0.113.6 sport=443 dport=24133 packets=1 bytes=128 [ASSURED] mark=256 zone=0 use=2
+ipv4     2 tcp      6 7440 ESTABLISHED src=203.0.113.50 dst=203.0.113.6 sport=40000 dport=22 packets=5 bytes=500 src=10.20.0.1 dst=203.0.113.50 sport=22 dport=40000 packets=5 bytes=600 [ASSURED] mark=0 zone=0 use=2
+ipv4     2 udp      17 20 src=127.0.0.1 dst=127.0.0.1 sport=5353 dport=53 packets=1 bytes=60 src=127.0.0.1 dst=127.0.0.1 sport=53 dport=5353 packets=1 bytes=90 mark=0 zone=0 use=2

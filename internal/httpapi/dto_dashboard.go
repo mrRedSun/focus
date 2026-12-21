@@ -1,0 +1,131 @@
+package httpapi
+
+import (
+	"time"
+
+	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/service"
+)
+
+type deviceTodayDTO struct {
+	Device    deviceDTO `json:"device"`
+	ActiveMin int       `json:"active_min"`
+	ExemptMin int       `json:"exempt_min"`
+	Bytes     int64     `json:"bytes"`
+	Active    []spanDTO `json:"active"`
+}
+
+type groupTodayDTO struct {
+	GroupID    domain.GroupID   `json:"group_id"`
+	Name       string           `json:"name"`
+	ChargedMin int              `json:"charged_min"`
+	Charged    []spanDTO        `json:"charged"`
+	Quota      quotaStateDTO    `json:"quota"`
+	Blocks     []blockDTO       `json:"would_be_blocks"`
+	Devices    []deviceTodayDTO `json:"devices"`
+}
+
+type todayDTO struct {
+	Person   personDTO       `json:"person"`
+	Date     string          `json:"date"`
+	DayStart string          `json:"day_start"`
+	DayEnd   string          `json:"day_end"`
+	Now      string          `json:"now"`
+	Groups   []groupTodayDTO `json:"groups"`
+}
+
+func toToday(t service.Today) todayDTO {
+	out := todayDTO{
+		Person: toPerson(t.Person), Date: t.Day.Date, DayStart: minuteTS(t.Day.Range.From),
+		DayEnd: minuteTS(t.Day.Range.To), Now: minuteTS(t.Now), Groups: []groupTodayDTO{},
+	}
+	for _, g := range t.Groups {
+		gd := groupTodayDTO{
+			GroupID: g.Group.ID, Name: g.Group.Name, ChargedMin: g.ChargedMin, Charged: toSpans(g.Charged),
+			Quota: toQuotaState(g.Quota), Blocks: []blockDTO{}, Devices: []deviceTodayDTO{},
+		}
+		for _, b := range g.Blocks {
+			gd.Blocks = append(gd.Blocks, toBlock(b))
+		}
+		for _, d := range g.Devices {
+			gd.Devices = append(gd.Devices, deviceTodayDTO{
+				Device: toDevice(d.Device), ActiveMin: d.ActiveMin, ExemptMin: d.ExemptMin, Bytes: d.Bytes, Active: toSpans(d.Active),
+			})
+		}
+		out.Groups = append(out.Groups, gd)
+	}
+	return out
+}
+
+type historyGroupDTO struct {
+	GroupID         domain.GroupID `json:"group_id"`
+	ChargedMin      int            `json:"charged_min"`
+	ActiveDeviceMin int            `json:"active_device_min"`
+	ExemptMin       int            `json:"exempt_min"`
+	Bytes           int64          `json:"bytes"`
+	AmbiguousBytes  int64          `json:"ambiguous_bytes"`
+	AmbiguousMin    int            `json:"ambiguous_min"`
+	WouldBeBlocks   int            `json:"would_be_blocks"`
+}
+
+type historyDayDTO struct {
+	Date   string            `json:"date"`
+	Groups []historyGroupDTO `json:"groups"`
+}
+
+type groupRefDTO struct {
+	ID   domain.GroupID `json:"id"`
+	Name string         `json:"name"`
+}
+
+type historyDTO struct {
+	Person personDTO       `json:"person"`
+	Groups []groupRefDTO   `json:"groups"`
+	Days   []historyDayDTO `json:"days"`
+}
+
+func toHistory(h service.History) historyDTO {
+	out := historyDTO{Person: toPerson(h.Person), Groups: []groupRefDTO{}, Days: []historyDayDTO{}}
+	for _, g := range h.Groups {
+		out.Groups = append(out.Groups, groupRefDTO{ID: g.ID, Name: g.Name})
+	}
+	for _, d := range h.Days {
+		day := historyDayDTO{Date: d.Date, Groups: []historyGroupDTO{}}
+		for _, g := range d.Groups {
+			day.Groups = append(day.Groups, historyGroupDTO{
+				GroupID: g.Group, ChargedMin: g.ChargedMin, ActiveDeviceMin: g.ActiveDeviceMin, ExemptMin: g.ExemptMin,
+				Bytes: g.Bytes, AmbiguousBytes: g.AmbiguousBytes, AmbiguousMin: g.AmbiguousMin, WouldBeBlocks: g.WouldBeBlocks,
+			})
+		}
+		out.Days = append(out.Days, day)
+	}
+	return out
+}
+
+type collectorDTO struct {
+	Ready           bool    `json:"ready"`
+	PollIntervalSec int     `json:"poll_interval_sec"`
+	LastPollAt      *string `json:"last_poll_at"`
+	LastSuccessAt   *string `json:"last_success_at"`
+	LastError       string  `json:"last_error"`
+	LastDurationMS  int64   `json:"last_duration_ms"`
+	RouterNow       *string `json:"router_now"`
+	Flows           int     `json:"flows"`
+	NewFlows        int     `json:"new_flows"`
+	QuerylogLines   int     `json:"querylog_lines"`
+	QuerylogBytes   int64   `json:"querylog_bytes"`
+	SkippedBytes    int64   `json:"skipped_bytes"`
+	ParseErrors     int     `json:"parse_errors"`
+	UnresolvedIPs   int     `json:"unresolved_ips"`
+	AttributionSize int     `json:"attribution_size"`
+}
+
+func toCollector(v service.CollectorView) collectorDTO {
+	return collectorDTO{
+		Ready: v.Ready, PollIntervalSec: int(v.PollInterval / time.Second),
+		LastPollAt: ts(v.LastPollAt), LastSuccessAt: ts(v.LastSuccessAt), LastError: v.LastError,
+		LastDurationMS: v.LastDurationMS, RouterNow: ts(v.RouterNow), Flows: v.Flows, NewFlows: v.NewFlows,
+		QuerylogLines: v.QuerylogLines, QuerylogBytes: v.QuerylogBytes, SkippedBytes: v.SkippedBytes,
+		ParseErrors: v.ParseErrors, UnresolvedIPs: v.UnresolvedIPs, AttributionSize: v.AttributionSize,
+	}
+}

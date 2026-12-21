@@ -1,0 +1,235 @@
+# focus
+
+A home-network screen-time limiter. A small server on the LAN reads the
+OpenWrt router once a minute, works out how many minutes each person
+actively used each group of websites (Reddit, YouTube, …) across all of
+their devices, and compares that with a daily or rolling quota.
+
+**Status: phase 1, shadow mode.** focus measures and shows what it *would*
+block; it never blocks anything. Enforcement (phase 3) is not built. The
+approved design is [docs/DESIGN.md](docs/DESIGN.md), including the decisions
+taken while building phase 1.
+
+## How it works
+
+```
+router (OpenWrt)                       focus server (container on the LAN)
+focus-agent snapshot  ── one SSH ──►   collector → attribution → flow deltas
+  DHCP leases, ARP,      connection     → raw minutes (SQLite)
+  conntrack lines,       per poll       → ledger: activity → union/gap bridging
+  AdGuard query log                       → charged minutes → quota → would-be blocks
+                                        HTTP API + dashboard (behind forward-auth)
+```
+
+1. **Snapshot.** The server keeps one SSH connection to the router and runs
+   `focus-agent snapshot <inode> <offset>` each poll (default 60 s). The agent
+   prints the DHCP leases, the ARP table, the conntrack lines of LAN/VPN
+   clients and the new part of AdGuard Home's query log, with no parsing on
+   the router.
+2. **Attribution.** Each DNS answer (CNAME chains followed) for a catalogue
+   domain marks `(client, address)` as belonging to a group for
+   `max(TTL, 15 min)`. If the same client also resolved the address for a
+   name outside the catalogue (or a shared front-end name), the address is
+   *ambiguous* and its bytes are not counted.
+3. **Bytes.** Download (reply-direction) byte deltas per conntrack flow are
+   charged to the device and group of the strong address the flow targets,
+   spread over the minutes since the previous poll.
+4. **Activity.** A device-minute is active when its strong-class download
+   reaches the group's threshold and it is not exempt. Only minutes inside
+   the audio band can be exempt: after a YouTube Music marker lookup, or
+   without recent foreground (shared-name) lookups. Video-rate minutes
+   always count.
+5. **Charging.** A person's minute counts once when any of their devices is
+   active; gaps of up to `gap_bridge_min` are bridged.
+6. **Quota.** `daily` (limit, reset time in the configured timezone) or
+   `rolling` (limit within a window, fixed block, window restarts when the
+   block ends). In shadow mode the result is recorded as a *would-be block*.
+
+Raw per-minute data is kept 30 days and charged minutes and would-be blocks
+one year. The **replay** command recomputes past days after a threshold or
+catalogue change.
+
+### Code layout
+
+| Path | Role |
+| --- | --- |
+| `router/focus-agent` | BusyBox `ash` agent (read-only `snapshot` command) and its tests |
+| `cmd/focus` | `serve`, `replay`, `healthcheck`, `version` |
+| `internal/domain` | Core types (minutes, groups, quotas, devices) and typed errors |
+| `internal/router`, `…/sshlink`, `…/routertest` | Link interface, frame and cursor parsing, SSH implementation, fake |
+| `internal/netdata`, `internal/querylog` | Parsers for leases, ARP, conntrack, query log + DNS answers |
+| `internal/catalogue`, `attribution`, `flows`, `activity`, `accounting`, `quota` | Pure detection logic, table-tested |
+| `internal/collector` | Poll loop: snapshot → attribution → raw minutes |
+| `internal/ledger` | Recomputes activity, charged minutes and would-be blocks (live and replay) |
+| `internal/store` | SQLite (modernc.org/sqlite), migrations, repositories |
+| `internal/service` | Application services for the API |
+| `internal/httpapi` | Handlers, DTOs, trusted-proxy auth, error mapping |
+| `internal/webui` | Embedded dashboard |
+| `web/` | React + TypeScript + Vite + shadcn/ui + TanStack Query dashboard |
+
+## Configuration
+
+One YAML file ([deploy/config.example.yaml](deploy/config.example.yaml)) plus
+environment overrides. Unknown keys and invalid values stop the server with a
+message naming the field.
+
+| YAML key | Environment | Default | Notes |
+| --- | --- | --- | --- |
+| `listen` | `FOCUS_LISTEN` | `:8080` | |
+| `database` | `FOCUS_DATABASE` | `/data/focus.db` | SQLite file; WAL mode |
+| `timezone` | `FOCUS_TIMEZONE` | `UTC` | Daily resets and dashboard days |
+| `poll_interval` | `FOCUS_POLL_INTERVAL` | `60s` | 20 s to 120 s |
+| `router.host` | `FOCUS_ROUTER_HOST` | required | |
+| `router.port` | `FOCUS_ROUTER_PORT` | `22` | |
+| `router.user` | `FOCUS_ROUTER_USER` | `focus` | `root` on stock OpenWrt dropbear |
+| `router.key_file` | `FOCUS_ROUTER_KEY_FILE` | required | Unencrypted private key file (mount as a secret) |
+| `router.known_host_key` | `FOCUS_ROUTER_KNOWN_HOST_KEY` | required | Router host key, `ssh-ed25519 AAAA…`; pinned |
+| `router.timeout` | `FOCUS_ROUTER_TIMEOUT` | `30s` | Handshake and per-snapshot limit |
+| `networks.clients` | `FOCUS_CLIENT_CIDRS` | required | Comma-separated in the environment |
+| `networks.wireguard` | `FOCUS_WIREGUARD_CIDRS` | none | Peers identified by tunnel IP |
+| `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Forwarded-For` |
+| `attribution.min_hold` | `FOCUS_ATTRIBUTION_MIN_HOLD` | `15m` | 1 min to 2 h |
+| `notifier.url` | `FOCUS_NOTIFIER_URL` | empty | Reserved for phase 3; unused |
+| (flag `-config`) | `FOCUS_CONFIG` | none | Path of the YAML file |
+
+Groups, domains, thresholds and quotas live in the database and are edited
+on the dashboard's **Groups** page. The first start seeds Reddit and YouTube
+from the design.
+
+### Authentication
+
+The dashboard runs behind a reverse proxy with forward-auth. focus trusts
+`Remote-User` and `X-Forwarded-For` only when the TCP peer is inside
+`proxy.trusted_cidrs`; every other request to the API or dashboard gets 401.
+`/healthz` and `/readyz` stay open. The client address is the right-most
+`X-Forwarded-For` entry that is not a trusted proxy; it powers "this is my
+device" (address → MAC via the latest leases and ARP table). Writes require
+`Content-Type: application/json` and are refused when the browser marks them
+cross-site.
+
+## Router agent
+
+The router configuration is managed elsewhere; whoever manages it installs
+the agent. focus never changes the router.
+
+1. Install `router/focus-agent` as `/usr/libexec/focus-agent` (root, 0755).
+   Check the paths at the top of the script (`/tmp/dhcp.leases`,
+   `/proc/net/arp`, `/proc/net/nf_conntrack`,
+   `/opt/adguardhome/data/querylog.json`) and the LAN pattern
+   (`src=192.168.` or `src=10.`); the `FOCUS_*` overrides there are for tests
+   only and the SSH server must not accept client environment variables
+   (dropbear never does).
+2. Requirements: `nf_conntrack_acct=1`, flow offloading off, BusyBox with
+   `ls -i -n -L`, `grep -E`, `dd` (with seek), `tail -c`, `head -c`, `mktemp`
+   (all in OpenWrt's default BusyBox). Reads `/proc/net/nf_conntrack`, so it runs as root.
+3. Add the server's public key to `/etc/dropbear/authorized_keys` with a
+   forced command:
+
+   ```
+   command="/usr/libexec/focus-agent",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA… focus
+   ```
+
+4. Pin the router's host key in the focus config
+   (`dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key` on the
+   router, or `ssh-keyscan -t ed25519 <router>`).
+5. Check it: `ssh -i focus_router_key root@<router> snapshot 0 0 | head`
+   prints `@@focus-snapshot 1`. Any other command exits 2.
+
+Cost per poll: one `grep` over ~2–3k conntrack lines and a few hundred KB of
+query log at most (capped at 8 MiB per call).
+
+## Local development
+
+Requirements: Go (toolchain from `go.mod`), Node 24, `shellcheck`; BusyBox
+optional.
+
+```sh
+go test -race ./...                         # Go unit and integration tests
+go vet ./... && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+router/test/run.sh                          # agent tests with /bin/sh
+TEST_SHELL=busybox router/test/run.sh       # with BusyBox ash and applets
+cd web && npm ci && npm run typecheck && npm run lint && npm test
+```
+
+Run the server against a config whose `proxy.trusted_cidrs` includes
+`127.0.0.1/32`, then start the dashboard dev server; it proxies `/api` and
+adds `Remote-User: dev` and `X-Forwarded-For` (override with
+`FOCUS_DEV_USER` / `FOCUS_DEV_CLIENT_IP`):
+
+```sh
+go run ./cmd/focus serve -config config.yaml
+cd web && npm run dev
+```
+
+`npm run build` writes the dashboard into `internal/webui/dist`, which the
+Go binary embeds. Without it the binary serves the API and answers 503 for
+dashboard pages.
+
+## Build and publish
+
+Images are built only by GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)):
+
+- Every pull request runs Go format/vet/staticcheck/race tests/govulncheck,
+  the dashboard typecheck/lint/tests/build, the agent tests under dash and
+  BusyBox, and builds and scans (Trivy) the image without publishing.
+- Pushes to `main` and `v*` tags publish `ghcr.io/mrredsun/focus` (private)
+  for amd64 and arm64 after all checks pass, tagged `sha-<commit>`, `vX.Y.Z`
+  for tags, and the alias `main`. There is no `latest`.
+
+The image is a static binary on distroless, running as UID 65532, with the
+database in the `/data` volume.
+
+## Deploy (Docker Compose)
+
+[deploy/compose.yaml](deploy/compose.yaml) is the reference deployment.
+
+1. Copy `deploy/compose.yaml` and `deploy/config.example.yaml` (as
+   `config.yaml`) to the host and edit the config.
+2. Put the router private key in `secrets/focus_router_key`, readable by UID
+   65532 (`chown 65532 secrets/focus_router_key; chmod 0400 …`).
+3. Attach the service to the reverse proxy's network (`proxy` in the
+   example) and route the dashboard through forward-auth; do not publish the
+   port.
+4. `FOCUS_IMAGE=ghcr.io/mrredsun/focus:sha-<commit>@sha256:<digest> docker compose up -d`
+
+Operations:
+
+- **Health:** `docker compose ps` (container health check runs
+  `focus healthcheck`), `/healthz` (process up), `/readyz` (database
+  reachable and the last successful poll younger than three intervals).
+  The **Collector** page shows the last error, durations, new-flow counts
+  and parse errors.
+- **Logs:** `docker compose logs -f focus` (JSON lines).
+- **Replay** after changing thresholds or the catalogue:
+  `docker compose exec focus focus replay -config /etc/focus/config.yaml -from 2026-12-01 -to 2026-12-21`
+  (local dates, at most 31 days; raw data is kept 30 days).
+- **Backup:** `docker compose stop focus`, copy the `focus-data` volume
+  (`focus.db` plus any `-wal`/`-shm` files), `docker compose start focus`.
+- **Upgrade:** set `FOCUS_IMAGE` to the new commit tag and digest,
+  `docker compose up -d`. Migrations run at start.
+- **Rollback:** set `FOCUS_IMAGE` back to the previous digest. A build
+  refuses to open a database migrated by a newer build; restore the backup
+  taken before the upgrade in that case.
+
+Ownership: the owner operates the deployment and the router; this repository
+owns the server, dashboard and agent script.
+
+## Known gaps
+
+From the design, not solved in phase 1:
+
+- Mobile data without the VPN is invisible.
+- The guest Wi-Fi gives a phone a different private MAC; claim it as another
+  device.
+- A browser with its own DoH provider bypasses AdGuard, so its traffic is not
+  attributed.
+- Flows that start and end between two polls are missed (watch "new flows"
+  on the Collector page and shorten the interval if needed).
+- Shared front-end addresses (Google) never count bytes; YouTube relies on
+  `googlevideo.com`.
+- The attribution table lives in memory; after a restart the collector
+  re-reads the last 1 MiB of the query log to rebuild it.
+
+Residual risks: the dashboard trusts the proxy's identity completely (every
+authenticated user can edit groups and devices); a race between AdGuard's log
+rotation and a snapshot can skip or repeat a few query-log lines.

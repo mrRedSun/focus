@@ -1,0 +1,172 @@
+#!/bin/sh
+# focus-agent: read-only data source for the focus server.
+#
+# Installed on the router as the forced command of the focus SSH key, so the
+# requested sub-command arrives in SSH_ORIGINAL_COMMAND. Only the sub-commands
+# below are accepted; anything else exits 2.
+#
+#   snapshot <querylog-inode> <querylog-offset>
+#
+# Output frame (see docs/DESIGN.md, "Router agent contract"):
+#
+#   @@focus-snapshot 1
+#   @@now <epoch seconds>
+#   @@leases            followed by the DHCP leases lines
+#   @@arp               followed by /proc/net/arp
+#   @@conntrack         followed by conntrack lines from LAN/VPN sources
+#   @@querylog <part> <inode> <size> <offset> <length>
+#                       followed by exactly <length> bytes and one newline;
+#                       <part> is "rotated" (tail of querylog.json.1) or
+#                       "current" (querylog.json)
+#   @@end
+#
+# File locations can be overridden with FOCUS_* variables for tests. The SSH
+# server must not accept client-supplied environment variables (dropbear
+# never does; for OpenSSH leave AcceptEnv unset).
+
+set -eu
+set -f
+
+CAP=8388608
+BLOCK=65536
+LEASES=${FOCUS_LEASES:-/tmp/dhcp.leases}
+ARP=${FOCUS_ARP:-/proc/net/arp}
+CONNTRACK=${FOCUS_CONNTRACK:-/proc/net/nf_conntrack}
+QUERYLOG=${FOCUS_QUERYLOG:-/opt/adguardhome/data/querylog.json}
+# Matches the first src= of a line, which is the original-direction source.
+SRC_PATTERN=${FOCUS_SRC_PATTERN:-'^[^=]*src=(192\.168\.|10\.)'}
+
+usage() {
+	echo "usage: focus-agent snapshot <querylog-inode> <querylog-offset>" >&2
+	exit 2
+}
+
+is_uint() {
+	case $1 in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+	[ ${#1} -le 15 ]
+}
+
+# Prints a text file line by line, adding a missing final newline. A missing
+# file prints nothing.
+emit_lines() {
+	[ -r "$1" ] || return 0
+	grep '' "$1" || [ $? -eq 1 ]
+}
+
+require_file() {
+	if [ ! -r "$1" ]; then
+		echo "focus-agent: cannot read $1" >&2
+		exit 1
+	fi
+}
+
+# Sets INODE and SIZE for the file open on descriptor 3.
+fd3_stat() {
+	# shellcheck disable=SC2046 # word splitting of the ls columns is intended
+	set -- $(ls -iLn /proc/self/fd/3)
+	INODE=$1
+	SIZE=$6
+}
+
+# read_range <offset> <limit> prints at most <limit> bytes from <offset> of
+# the file open on descriptor 3. dd seeks to the block holding the offset
+# (BusyBox tail -c +N does not seek and would read the whole file, which is
+# hundreds of MB for a long-lived query log); tail trims the rest of the
+# block. dd stops with SIGPIPE once head has enough.
+read_range() {
+	dd bs="$BLOCK" skip=$(($1 / BLOCK)) <&3 2>/dev/null |
+		tail -c "+$(($1 % BLOCK + 1))" | head -c "$2"
+}
+
+# emit_part <part> <inode> <size> <offset> <limit> copies at most <limit>
+# bytes from <offset> of the file open on descriptor 3 into one framed part
+# and adds the copied length to SENT.
+emit_part() {
+	tmp=$(mktemp "${TMPDIR:-/tmp}/focus-agent.XXXXXX")
+	read_range "$4" "$5" >"$tmp"
+	# shellcheck disable=SC2046
+	set -- "$1" "$2" "$3" "$4" $(ls -n "$tmp")
+	len=$9
+	echo "@@querylog $1 $2 $3 $4 $len"
+	cat "$tmp"
+	rm -f "$tmp"
+	echo
+	SENT=$((SENT + len))
+}
+
+emit_querylog() {
+	want_inode=$1
+	offset=$2
+	SENT=0
+
+	# A failed redirection on exec would end the script, so test first.
+	if [ ! -r "$QUERYLOG" ]; then
+		echo "@@querylog current 0 0 0 0"
+		echo
+		return 0
+	fi
+	exec 3<"$QUERYLOG"
+	fd3_stat
+	cur_inode=$INODE
+	cur_size=$SIZE
+
+	if [ "$want_inode" = 0 ]; then
+		# No cursor yet: start with the newest CAP bytes of the current file.
+		offset=$((cur_size > CAP ? cur_size - CAP : 0))
+	elif [ "$want_inode" != "$cur_inode" ]; then
+		# Rotated: finish the previous file first if it is still there.
+		if [ -r "$QUERYLOG.1" ]; then
+			exec 3<"$QUERYLOG.1"
+			fd3_stat
+			if [ "$INODE" = "$want_inode" ] && [ "$offset" -lt "$SIZE" ]; then
+				left=$((SIZE - offset))
+				emit_part rotated "$INODE" "$SIZE" "$offset" $((left < CAP ? left : CAP))
+			fi
+		fi
+		offset=0
+	elif [ "$offset" -gt "$cur_size" ]; then
+		# Same file but shorter than the cursor: it was truncated.
+		offset=0
+	fi
+
+	exec 3<"$QUERYLOG"
+	fd3_stat
+	left=$((SIZE - offset))
+	room=$((CAP - SENT))
+	[ "$left" -ge 0 ] || left=0
+	emit_part current "$INODE" "$SIZE" "$offset" $((left < room ? left : room))
+	exec 3<&-
+}
+
+snapshot() {
+	[ $# -eq 2 ] || usage
+	if ! is_uint "$1" || ! is_uint "$2"; then usage; fi
+	require_file "$ARP"
+	require_file "$CONNTRACK"
+
+	echo "@@focus-snapshot 1"
+	echo "@@now $(date +%s)"
+	echo "@@leases"
+	emit_lines "$LEASES"
+	echo "@@arp"
+	emit_lines "$ARP"
+	echo "@@conntrack"
+	grep -E "$SRC_PATTERN" "$CONNTRACK" || [ $? -eq 1 ]
+	emit_querylog "$1" "$2"
+	echo "@@end"
+}
+
+if [ -n "${SSH_ORIGINAL_COMMAND:-}" ]; then
+	# shellcheck disable=SC2086 # split the client command into words (globbing is off)
+	set -- $SSH_ORIGINAL_COMMAND
+fi
+
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+snapshot) snapshot "$@" ;;
+*) usage ;;
+esac
