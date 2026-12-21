@@ -79,4 +79,13 @@ type CollectorStatus struct {
 	AttributionSize int
 	CursorInode     uint64
 	CursorOffset    int64
+	// PendingFlows are unattributed flows whose bytes wait for a late DNS
+	// answer (live or gone from conntrack, within the backfill window).
+	PendingFlows int
+	// BackfilledBytes were charged to earlier minutes after a late answer,
+	// since the collector started (strong and ambiguous).
+	BackfilledBytes int64
+	// PendingDropped counts flows not kept because the pending table was
+	// full, since the collector started.
+	PendingDropped int
 }

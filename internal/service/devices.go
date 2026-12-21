@@ -17,7 +17,9 @@ type DeviceStore interface {
 	ListDevices(ctx context.Context) ([]domain.Device, error)
 	GetDevice(ctx context.Context, id domain.DeviceID) (domain.Device, error)
 	DeviceByKey(ctx context.Context, key domain.DeviceKey) (domain.Device, error)
-	UpdateDevice(ctx context.Context, id domain.DeviceID, label string, person *domain.PersonID) error
+	UpdateDevice(ctx context.Context, id domain.DeviceID, label string, person *domain.PersonID, at time.Time) error
+	SetDeviceIgnored(ctx context.Context, id domain.DeviceID, ignored bool) error
+	DeviceGroups(ctx context.Context) ([]store.DeviceGroup, error)
 	ClaimDevice(ctx context.Context, c store.Claim) (domain.Device, error)
 	PersonExists(ctx context.Context, id domain.PersonID) (bool, error)
 	UsageTotals(ctx context.Context, r domain.MinuteRange) ([]store.UsageTotal, error)
@@ -41,11 +43,15 @@ func NewDevices(s DeviceStore, r Resolver, now func() time.Time) *Devices {
 	return &Devices{store: s, resolver: r, now: now}
 }
 
-// DeviceView is a device with its catalogue traffic over the last day.
+// DeviceView is a device with what is known about its catalogue traffic.
 type DeviceView struct {
 	domain.Device
-	// Recent holds one total per group with traffic in the last 24 hours.
+	// Recent holds one total per group with traffic in the last 24 hours;
+	// only assigned devices have usage.
 	Recent []store.UsageTotal
+	// Touched is the last time an unassigned device used each group
+	// (newest first); nothing else is stored for unassigned devices.
+	Touched []store.DeviceGroup
 }
 
 // recentWindow is the "recent catalogue traffic" span on the devices page.
@@ -62,18 +68,28 @@ func (d *Devices) List(ctx context.Context) ([]DeviceView, error) {
 	if err != nil {
 		return nil, err
 	}
-	byDevice := map[domain.DeviceID][]store.UsageTotal{}
+	touched, err := d.store.DeviceGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	recent := map[domain.DeviceID][]store.UsageTotal{}
 	for _, t := range totals {
-		byDevice[t.Device] = append(byDevice[t.Device], t)
+		recent[t.Device] = append(recent[t.Device], t)
+	}
+	groups := map[domain.DeviceID][]store.DeviceGroup{}
+	for _, g := range touched {
+		groups[g.Device] = append(groups[g.Device], g)
 	}
 	out := make([]DeviceView, len(devices))
 	for i, dev := range devices {
-		out[i] = DeviceView{Device: dev, Recent: byDevice[dev.ID]}
+		out[i] = DeviceView{Device: dev, Recent: recent[dev.ID], Touched: groups[dev.ID]}
 	}
 	return out, nil
 }
 
-// Update sets a device's label and owner (nil unassigns it).
+// Update sets a device's label and owner (nil unassigns it). Assigning
+// starts storing usage from now; unassigning deletes the device's stored
+// per-minute usage.
 func (d *Devices) Update(ctx context.Context, id domain.DeviceID, label string, person *domain.PersonID) (domain.Device, error) {
 	clean, err := domain.ValidateDeviceLabel(label)
 	if err != nil {
@@ -82,7 +98,30 @@ func (d *Devices) Update(ctx context.Context, id domain.DeviceID, label string, 
 	if err := d.checkPerson(ctx, person); err != nil {
 		return domain.Device{}, err
 	}
-	if err := d.store.UpdateDevice(ctx, id, clean, person); err != nil {
+	dev, err := d.store.GetDevice(ctx, id)
+	if err != nil {
+		return domain.Device{}, err
+	}
+	if dev.Ignored && person == nil {
+		return domain.Device{}, domain.Problems{"ignored": "stop ignoring the device or assign it to a person first"}.Err()
+	}
+	if err := d.store.UpdateDevice(ctx, id, clean, person, d.now()); err != nil {
+		return domain.Device{}, err
+	}
+	return d.store.GetDevice(ctx, id)
+}
+
+// SetIgnored marks an unassigned device ignored (everything but its
+// identity is deleted and nothing more is recorded) or ends ignoring it.
+func (d *Devices) SetIgnored(ctx context.Context, id domain.DeviceID, ignored bool) (domain.Device, error) {
+	dev, err := d.store.GetDevice(ctx, id)
+	if err != nil {
+		return domain.Device{}, err
+	}
+	if ignored && dev.PersonID != nil {
+		return domain.Device{}, domain.Problems{"ignored": "unassign the device before ignoring it"}.Err()
+	}
+	if err := d.store.SetDeviceIgnored(ctx, id, ignored); err != nil {
 		return domain.Device{}, err
 	}
 	return d.store.GetDevice(ctx, id)

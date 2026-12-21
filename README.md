@@ -33,7 +33,11 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
    *ambiguous* and its bytes are not counted.
 3. **Bytes.** Download (reply-direction) byte deltas per conntrack flow are
    charged to the device and group of the strong address the flow targets,
-   spread over the minutes since the previous poll.
+   spread over the minutes since the previous poll. Flows to local
+   destinations (the router's DNS, LAN-to-LAN) are skipped. AdGuard writes
+   its query log in batches, so the bytes of a flow that is not attributed
+   yet wait up to `attribution.backfill_window` and are charged to their
+   original minutes when the answer arrives.
 4. **Activity.** A device-minute is active when its strong-class download
    reaches the group's threshold and it is not exempt. Only minutes inside
    the audio band can be exempt: after a YouTube Music marker lookup, or
@@ -44,6 +48,11 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
 6. **Quota.** `daily` (limit, reset time in the configured timezone) or
    `rolling` (limit within a window, fixed block, window restarts when the
    block ends). In shadow mode the result is recorded as a *would-be block*.
+
+**Privacy.** Per-minute usage is stored only for devices assigned to a
+person, from the moment they are assigned. Unassigned devices keep only
+their identity, last sighting and the last time they used each group (for
+the Devices page and claiming); ignored devices keep only their identity.
 
 Raw per-minute data is kept 30 days and charged minutes and would-be blocks
 one year. The **replay** command recomputes past days after a threshold or
@@ -87,8 +96,11 @@ message naming the field.
 | `router.timeout` | `FOCUS_ROUTER_TIMEOUT` | `30s` | Handshake and per-snapshot limit |
 | `networks.clients` | `FOCUS_CLIENT_CIDRS` | required | Comma-separated in the environment |
 | `networks.wireguard` | `FOCUS_WIREGUARD_CIDRS` | none | Peers identified by tunnel IP |
+| `networks.local` | `FOCUS_LOCAL_CIDRS` | none | Extra destinations that never leave the network (e.g. the router address); flows to them and to the client networks are ignored |
 | `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Forwarded-For` |
 | `attribution.min_hold` | `FOCUS_ATTRIBUTION_MIN_HOLD` | `15m` | 1 min to 2 h |
+| `attribution.backfill_window` | `FOCUS_BACKFILL_WINDOW` | `15m` | 0 (off) to 20 min; how long an unattributed flow's bytes wait for a late DNS answer. Must stay below the 60 min recompute window |
+| `attribution.backfill_max_flows` | `FOCUS_BACKFILL_MAX_FLOWS` | `20000` | 100 to 1 000 000 flows waiting for an answer; drops are on the Collector page |
 | `notifier.url` | `FOCUS_NOTIFIER_URL` | empty | Reserved for phase 3; unused |
 | (flag `-config`) | `FOCUS_CONFIG` | none | Path of the YAML file |
 
@@ -229,6 +241,9 @@ From the design, not solved in phase 1:
   `googlevideo.com`.
 - The attribution table lives in memory; after a restart the collector
   re-reads the last 1 MiB of the query log to rebuild it.
+- Bytes waiting for a late DNS answer live in memory; a restart loses them
+  (nothing is double counted). Bytes older than `backfill_window` when the
+  answer arrives are not counted.
 
 Residual risks: the dashboard trusts the proxy's identity completely (every
 authenticated user can edit groups and devices); a race between AdGuard's log

@@ -44,12 +44,17 @@ type deviceDTO struct {
 	FirstSeen *string           `json:"first_seen"`
 	LastSeen  *string           `json:"last_seen"`
 	ClaimedBy string            `json:"claimed_by"`
+	Ignored   bool              `json:"ignored"`
+	// AssignedAt is when usage storage started (null when unassigned or
+	// assigned before this was recorded).
+	AssignedAt *string `json:"assigned_at"`
 }
 
 func toDevice(d domain.Device) deviceDTO {
 	dto := deviceDTO{
 		ID: d.ID, Kind: d.Key.Kind, Ident: d.Key.Ident, Label: d.Label, Hostname: d.Hostname,
 		PersonID: d.PersonID, FirstSeen: ts(d.FirstSeen), LastSeen: ts(d.LastSeen), ClaimedBy: d.ClaimedBy,
+		Ignored: d.Ignored, AssignedAt: ts(d.AssignedAt),
 	}
 	if d.LastIP.IsValid() {
 		dto.LastIP = d.LastIP.String()
@@ -67,15 +72,24 @@ type recentDTO struct {
 	LastActivity   string         `json:"last_activity"`
 }
 
+type touchedDTO struct {
+	GroupID  domain.GroupID `json:"group_id"`
+	LastSeen string         `json:"last_seen"`
+}
+
 type deviceListItemDTO struct {
 	deviceDTO
-	Recent []recentDTO `json:"recent"`
+	Recent  []recentDTO  `json:"recent"`
+	Touched []touchedDTO `json:"touched"`
 }
 
 func toDeviceListItem(v service.DeviceView) deviceListItemDTO {
-	out := deviceListItemDTO{deviceDTO: toDevice(v.Device), Recent: []recentDTO{}}
+	out := deviceListItemDTO{deviceDTO: toDevice(v.Device), Recent: []recentDTO{}, Touched: []touchedDTO{}}
 	for _, t := range v.Recent {
 		out.Recent = append(out.Recent, toRecent(t))
+	}
+	for _, g := range v.Touched {
+		out.Touched = append(out.Touched, touchedDTO{GroupID: g.Group, LastSeen: g.LastSeen.Format(time.RFC3339)})
 	}
 	return out
 }
@@ -90,6 +104,10 @@ func toRecent(t store.UsageTotal) recentDTO {
 type deviceUpdateInput struct {
 	Label    string           `json:"label"`
 	PersonID *domain.PersonID `json:"person_id"`
+}
+
+type ignoreInput struct {
+	Ignored bool `json:"ignored"`
 }
 
 type claimInput struct {

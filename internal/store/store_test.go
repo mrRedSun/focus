@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"io/fs"
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -125,14 +127,14 @@ func TestPeopleAndDevices(t *testing.T) {
 	if owners[d.ID] != alex.ID {
 		t.Fatalf("owners = %v", owners)
 	}
-	if err := s.UpdateDevice(ctx, d.ID, "Old phone", nil); err != nil {
+	if err := s.UpdateDevice(ctx, d.ID, "Old phone", nil, t0); err != nil {
 		t.Fatal(err)
 	}
 	d, _ = s.GetDevice(ctx, d.ID)
 	if d.PersonID != nil || d.Label != "Old phone" {
 		t.Fatalf("updated = %+v", d)
 	}
-	if err := s.UpdateDevice(ctx, 999, "", nil); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.UpdateDevice(ctx, 999, "", nil, t0); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing device: %v", err)
 	}
 	if _, err := s.DeviceByKey(ctx, domain.DeviceKey{Kind: domain.DeviceWireGuard, Ident: "10.1.0.2"}); !errors.Is(err, domain.ErrNotFound) {
@@ -140,11 +142,33 @@ func TestPeopleAndDevices(t *testing.T) {
 	}
 }
 
+// claim assigns a device to a person (created on first use) at at.
+func claim(t *testing.T, s *Store, key domain.DeviceKey, at time.Time) domain.Device {
+	t.Helper()
+	ctx := context.Background()
+	people, _ := s.ListPeople(ctx)
+	var p domain.Person
+	if len(people) > 0 {
+		p = people[0]
+	} else {
+		var err error
+		if p, err = s.CreatePerson(ctx, "Owner", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := s.ClaimDevice(ctx, Claim{Key: key, IP: netip.MustParseAddr("10.20.0.20"), Person: p.ID, At: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 func TestCommitPollAccumulatesUsage(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	groups := seed(t, s)
 	key := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
+	claim(t, s, key, t0)
 	m := domain.MinuteOf(t0)
 	poll := func(at time.Time, host string, u domain.UsageDelta) {
 		t.Helper()
@@ -170,7 +194,7 @@ func TestCommitPollAccumulatesUsage(t *testing.T) {
 		t.Fatalf("row = %+v", u)
 	}
 	d, _ := s.DeviceByKey(ctx, key)
-	if d.Hostname != "phone" {
+	if d.Hostname != "phone" || !d.LastSeen.Equal(t0.Add(20*time.Second)) {
 		t.Fatalf("hostname lost: %+v", d)
 	}
 	st, _ := s.CollectorStatus(ctx)
@@ -203,8 +227,8 @@ func TestSaveRecomputeReplacesRangeAndPrune(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	groups := seed(t, s)
-	alex, _ := s.CreatePerson(ctx, "Alex", t0)
 	key := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
+	alex := domain.Person{ID: *claim(t, s, key, t0).PersonID}
 	m := domain.MinuteOf(t0)
 	g := groups[0].ID
 	var usage []domain.UsageDelta
@@ -260,5 +284,123 @@ func TestSaveRecomputeReplacesRangeAndPrune(t *testing.T) {
 	b, _ := s.Blocks(ctx, domain.MinuteRange{From: m, To: m + 100})
 	if len(rows) != 2 || len(charged) != 0 || len(b) != 0 {
 		t.Fatalf("after prune: %d raw, %d charged, %d blocks", len(rows), len(charged), len(b))
+	}
+}
+
+func TestCommitPollStoresUsageOnlyForAssignedDevices(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	groups := seed(t, s)
+	m := domain.MinuteOf(t0)
+	owner := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
+	other := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:02"}
+	quiet := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:03"}
+	claim(t, s, owner, t0)
+	commit := func(at time.Time, minute domain.Minute) {
+		t.Helper()
+		var c PollCommit
+		for i, k := range []domain.DeviceKey{owner, other, quiet} {
+			c.Sightings = append(c.Sightings, domain.DeviceSighting{Key: k, IP: netip.AddrFrom4([4]byte{10, 20, 0, byte(20 + i)}), Hostname: "h", At: at})
+			c.Usage = append(c.Usage, domain.UsageDelta{Device: k, Group: groups[i%2].ID, Minute: minute, Bytes: 900_000})
+		}
+		if err := s.CommitPoll(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(t0, m-1) // the minute before the owner's claim is not stored either
+	commit(t0.Add(time.Minute), m+1)
+	q, _ := s.DeviceByKey(ctx, quiet)
+	if err := s.SetDeviceIgnored(ctx, q.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	commit(t0.Add(2*time.Minute), m+2)
+
+	rows, _ := s.UsageMinutes(ctx, domain.MinuteRange{From: m - 10, To: m + 10})
+	own, _ := s.DeviceByKey(ctx, owner)
+	if len(rows) != 2 || rows[0].Device != own.ID || rows[0].Minute != m+1 || rows[1].Minute != m+2 {
+		t.Fatalf("usage rows = %+v", rows)
+	}
+	touched, _ := s.DeviceGroups(ctx)
+	o, _ := s.DeviceByKey(ctx, other)
+	if len(touched) != 1 || touched[0].Device != o.ID || touched[0].Group != groups[1].ID || !touched[0].LastSeen.Equal((m + 2).Time()) {
+		t.Fatalf("touched = %+v", touched)
+	}
+	if o.LastIP.String() != "10.20.0.21" || !o.LastSeen.Equal(t0.Add(2*time.Minute)) {
+		t.Fatalf("unassigned device = %+v", o)
+	}
+	q, _ = s.DeviceByKey(ctx, quiet)
+	if !q.Ignored || q.Hostname != "" || q.LastIP.IsValid() || !q.LastSeen.IsZero() || !q.FirstSeen.IsZero() {
+		t.Fatalf("ignored device = %+v", q)
+	}
+	if err := s.SetDeviceIgnored(ctx, own.ID, true); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("ignore an assigned device: %v", err)
+	}
+
+	// Claiming the ignored device starts its usage from the claim.
+	claim(t, s, quiet, t0.Add(3*time.Minute))
+	commit(t0.Add(3*time.Minute), m+3)
+	if q, _ = s.DeviceByKey(ctx, quiet); q.Ignored || !q.FirstSeen.Equal(t0.Add(3*time.Minute)) {
+		t.Fatalf("claimed device = %+v", q)
+	}
+	rows, _ = s.UsageMinutes(ctx, domain.MinuteRange{From: m + 3, To: m + 4})
+	if len(rows) != 2 {
+		t.Fatalf("rows after claim = %+v", rows)
+	}
+
+	// Old summaries are pruned with the raw data.
+	if err := s.Prune(ctx, m+4, m-1000); err != nil {
+		t.Fatal(err)
+	}
+	if touched, _ := s.DeviceGroups(ctx); len(touched) != 0 {
+		t.Fatalf("touched after prune = %+v", touched)
+	}
+}
+
+// TestMigrationDeletesUsageOfUnassignedDevices opens a database at schema
+// version 1 that holds usage for an assigned and an unassigned device.
+func TestMigrationDeletesUsageOfUnassignedDevices(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "focus.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := fs.ReadFile(migrations, "migrations/0001_init.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+		string(v1),
+		`INSERT INTO schema_migrations VALUES (1, 0)`,
+		`INSERT INTO people (id, name, created_at) VALUES (1, 'Alex', 0)`,
+		`INSERT INTO groups (id, name, active_bytes_per_min, audio_max_bytes_per_min, exempt_marker_window_min,
+			foreground_window_min, gap_bridge_min, quota_model, limit_min, updated_at)
+			VALUES (1, 'Reddit', 1, 0, 10, 3, 2, 'daily', 30, 0)`,
+		`INSERT INTO devices (id, kind, ident, person_id, first_seen, last_seen) VALUES (1, 'wifi', 'a', 1, 0, 0), (2, 'wifi', 'b', NULL, 0, 0)`,
+		`INSERT INTO usage_minutes (device_id, group_id, minute, bytes) VALUES (1, 1, 100, 5), (2, 1, 100, 5), (2, 1, 200, 5)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, _ := s.UsageMinutes(ctx, domain.MinuteRange{From: 0, To: 1000})
+	if len(rows) != 1 || rows[0].Device != 1 {
+		t.Fatalf("usage after migration = %+v", rows)
+	}
+	touched, _ := s.DeviceGroups(ctx)
+	if len(touched) != 1 || touched[0].Device != 2 || touched[0].LastSeen.Unix() != 200*60 {
+		t.Fatalf("summary after migration = %+v", touched)
+	}
+	d, _ := s.GetDevice(ctx, 1)
+	if !d.AssignedAt.IsZero() || d.Ignored {
+		t.Fatalf("assigned device after migration = %+v", d)
 	}
 }

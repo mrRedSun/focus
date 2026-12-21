@@ -91,31 +91,87 @@ func TestDeviceUpdateAndList(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	devs := NewDevices(s, fakeResolver{}, clock)
+	alex, _ := s.CreatePerson(ctx, "Alex", t0)
 	groups, _ := s.ListGroups(ctx)
 	m := domain.MinuteOf(t0)
-	err := s.CommitPoll(ctx, store.PollCommit{
-		Sightings: []domain.DeviceSighting{{Key: phoneKey, IP: phoneIP, At: t0}},
-		Usage: []domain.UsageDelta{
-			{Device: phoneKey, Group: groups[0].ID, Minute: m - 10, Bytes: 500},
-			{Device: phoneKey, Group: groups[0].ID, Minute: m - 2*24*60, Bytes: 7}, // too old for "recent"
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+	commit := func(usage ...domain.UsageDelta) {
+		t.Helper()
+		err := s.CommitPoll(ctx, store.PollCommit{
+			Sightings: []domain.DeviceSighting{{Key: phoneKey, IP: phoneIP, Hostname: "phone", At: t0}},
+			Usage:     usage,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
+	usage := func() []domain.UsageMinute {
+		t.Helper()
+		rows, err := s.UsageMinutes(ctx, domain.MinuteRange{From: m - 3*24*60, To: m + 60})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+
+	// Unassigned: only the groups it touched and when are kept.
+	commit(domain.UsageDelta{Device: phoneKey, Group: groups[0].ID, Minute: m - 10, Bytes: 500})
 	list, err := devs.List(ctx)
-	if err != nil || len(list) != 1 || len(list[0].Recent) != 1 || list[0].Recent[0].Bytes != 500 {
-		t.Fatalf("list = %+v, %v", list, err)
+	if err != nil || len(list) != 1 || len(list[0].Recent) != 0 || len(list[0].Touched) != 1 ||
+		!list[0].Touched[0].LastSeen.Equal((m - 10).Time()) || len(usage()) != 0 {
+		t.Fatalf("unassigned list = %+v, %v", list, err)
 	}
-	if _, err := devs.Update(ctx, list[0].ID, "x", ptr(domain.PersonID(42))); !errors.Is(err, domain.ErrInvalid) {
+	id := list[0].ID
+	if _, err := devs.Update(ctx, id, "x", ptr(domain.PersonID(42))); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("unknown person: %v", err)
 	}
-	dev, err := devs.Update(ctx, list[0].ID, " Laptop ", nil)
-	if err != nil || dev.Label != "Laptop" {
-		t.Fatalf("update = %+v %v", dev, err)
+
+	// Assigned: usage is stored from the assignment on, with no history.
+	dev, err := devs.Update(ctx, id, " Laptop ", &alex.ID)
+	if err != nil || dev.Label != "Laptop" || !dev.AssignedAt.Equal(t0) {
+		t.Fatalf("assign = %+v %v", dev, err)
+	}
+	commit(
+		domain.UsageDelta{Device: phoneKey, Group: groups[0].ID, Minute: m - 5, Bytes: 7}, // before the claim
+		domain.UsageDelta{Device: phoneKey, Group: groups[0].ID, Minute: m, Bytes: 500},
+	)
+	list, _ = devs.List(ctx)
+	if rows := usage(); len(rows) != 1 || rows[0].Minute != m || len(list[0].Recent) != 1 || len(list[0].Touched) != 0 {
+		t.Fatalf("assigned rows = %+v, list = %+v", rows, list)
+	}
+	if _, err := devs.SetIgnored(ctx, id, true); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("ignore an assigned device: %v", err)
+	}
+
+	// Unassigned again: the per-minute usage is deleted, the summary stays.
+	if _, err := devs.Update(ctx, id, "Laptop", nil); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = devs.List(ctx)
+	if rows := usage(); len(rows) != 0 || len(list[0].Touched) != 1 || !list[0].Touched[0].LastSeen.Equal(m.Time()) {
+		t.Fatalf("after unassign rows = %+v, list = %+v", rows, list)
+	}
+
+	// Ignored: only the identity stays, and nothing new is recorded.
+	dev, err = devs.SetIgnored(ctx, id, true)
+	if err != nil || !dev.Ignored || dev.Label != "" || dev.Hostname != "" || dev.LastIP.IsValid() || !dev.LastSeen.IsZero() {
+		t.Fatalf("ignored = %+v %v", dev, err)
+	}
+	commit(domain.UsageDelta{Device: phoneKey, Group: groups[1].ID, Minute: m, SharedLookup: true})
+	list, _ = devs.List(ctx)
+	if len(list[0].Touched) != 0 || list[0].Hostname != "" || !list[0].LastSeen.IsZero() {
+		t.Fatalf("ignored device recorded: %+v", list[0])
+	}
+	if _, err := devs.Update(ctx, id, "label", nil); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("label an ignored device: %v", err)
+	}
+	if dev, err = devs.SetIgnored(ctx, id, false); err != nil || dev.Ignored {
+		t.Fatalf("unignore = %+v %v", dev, err)
 	}
 	if _, err := devs.Update(ctx, 999, "", nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing device: %v", err)
+	}
+	if _, err := devs.SetIgnored(ctx, 999, true); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("ignore a missing device: %v", err)
 	}
 }
 
@@ -178,7 +234,7 @@ func TestTodayAndHistory(t *testing.T) {
 	led := ledger.New(s, loc)
 	dash := NewDashboard(s, led, loc, clock)
 	alex, _ := s.CreatePerson(ctx, "Alex", t0)
-	if _, err := s.ClaimDevice(ctx, store.Claim{Key: phoneKey, IP: phoneIP, Person: alex.ID, At: t0}); err != nil {
+	if _, err := s.ClaimDevice(ctx, store.Claim{Key: phoneKey, IP: phoneIP, Person: alex.ID, At: t0.Add(-72 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	groups, _ := s.ListGroups(ctx)

@@ -70,6 +70,30 @@ export function CollectorPage() {
                 </dl>
               </CardContent>
             </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>Late attribution</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <dl>
+                  <Stat
+                    label="Pending flows"
+                    value={String(s.pending_flows)}
+                    hint="Flows not attributed yet whose bytes wait for a late DNS answer (AdGuard writes its query log in batches)"
+                  />
+                  <Stat
+                    label="Backfilled since start"
+                    value={formatBytes(s.backfilled_bytes)}
+                    hint="Bytes charged to their original minutes after a late answer (strong and ambiguous)"
+                  />
+                  <Stat
+                    label="Dropped since start"
+                    value={String(s.pending_dropped)}
+                    hint="Flows not kept because the pending table was full; raise attribution.backfill_max_flows"
+                  />
+                </dl>
+              </CardContent>
+            </Card>
           </div>
         )}
       </QueryState>

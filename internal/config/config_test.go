@@ -71,8 +71,31 @@ func TestLoadFile(t *testing.T) {
 	if len(c.ClientNets) != 2 || c.WireGuardNets[0] != netip.MustParsePrefix("10.1.0.0/24") || c.TrustedProxies[0] != netip.MustParsePrefix("192.0.2.10/32") {
 		t.Errorf("networks = %v %v %v", c.ClientNets, c.WireGuardNets, c.TrustedProxies)
 	}
-	if c.AddressHold != 15*time.Minute {
-		t.Errorf("address hold = %v", c.AddressHold)
+	if c.AddressHold != 15*time.Minute || c.BackfillWindow != 15*time.Minute || c.BackfillMaxFlows != 20_000 {
+		t.Errorf("attribution = %v %v %d", c.AddressHold, c.BackfillWindow, c.BackfillMaxFlows)
+	}
+	// networks.local defaults to the client networks.
+	if len(c.LocalNets) != 2 || c.LocalNets[0] != c.ClientNets[0] {
+		t.Errorf("local = %v", c.LocalNets)
+	}
+}
+
+func TestLocalNetworksAndBackfill(t *testing.T) {
+	body := validYAML(t) + `
+attribution:
+  backfill_window: 0s
+  backfill_max_flows: 500
+`
+	body = strings.Replace(body, "  wireguard: [10.1.0.0/24]\n", "  wireguard: [10.1.0.0/24]\n  local: [192.0.2.1/32]\n", 1)
+	c, err := Load(writeConfig(t, body), env(map[string]string{"FOCUS_BACKFILL_MAX_FLOWS": "800"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.BackfillWindow != 0 || c.BackfillMaxFlows != 800 {
+		t.Errorf("backfill = %v %d", c.BackfillWindow, c.BackfillMaxFlows)
+	}
+	if len(c.LocalNets) != 3 || c.LocalNets[2] != netip.MustParsePrefix("192.0.2.1/32") {
+		t.Errorf("local = %v", c.LocalNets)
 	}
 }
 
@@ -141,8 +164,15 @@ func TestInvalid(t *testing.T) {
 			},
 			want: "proxy.trusted_cidrs: at least one CIDR is required",
 		},
-		"notifier": {env: map[string]string{"FOCUS_NOTIFIER_URL": "ftp://x"}, want: "notifier.url"},
-		"bad yaml": {edit: func(s string) string { return s + "router: [\n" }, want: "parse config"},
+		"backfill past the recompute window": {
+			env:  map[string]string{"FOCUS_BACKFILL_WINDOW": "21m"},
+			want: "attribution.backfill_window: must be between 0s and 20m0s",
+		},
+		"backfill cap":     {env: map[string]string{"FOCUS_BACKFILL_MAX_FLOWS": "10"}, want: "attribution.backfill_max_flows"},
+		"backfill cap nan": {env: map[string]string{"FOCUS_BACKFILL_MAX_FLOWS": "lots"}, want: "FOCUS_BACKFILL_MAX_FLOWS"},
+		"local cidr":       {env: map[string]string{"FOCUS_LOCAL_CIDRS": "router"}, want: "networks.local"},
+		"notifier":         {env: map[string]string{"FOCUS_NOTIFIER_URL": "ftp://x"}, want: "notifier.url"},
+		"bad yaml":         {edit: func(s string) string { return s + "router: [\n" }, want: "parse config"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -173,7 +203,7 @@ func TestExampleConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.PollInterval != time.Minute || c.Router.Host != "router.example" || len(c.ClientNets) != 2 {
+	if c.PollInterval != time.Minute || c.Router.Host != "router.example" || len(c.ClientNets) != 2 || len(c.LocalNets) != 3 {
 		t.Fatalf("example config = %+v", c)
 	}
 }

@@ -5,17 +5,26 @@ import { useGroups } from "@/features/groups/queries";
 import { useTimezone } from "@/features/me/queries";
 import { usePeople } from "@/features/people/queries";
 import { DeviceTable } from "./components/DeviceTable";
+import { IgnoredCard } from "./components/IgnoredCard";
 import { PeopleCard } from "./components/PeopleCard";
 import { ThisDeviceCard } from "./components/ThisDeviceCard";
 import { useDevices } from "./queries";
 import type { DeviceListItem } from "./types";
 
-/** Unassigned devices with catalogue traffic first: a new or rotated private address. */
+function lastTouched(d: DeviceListItem): string {
+  return d.touched[0]?.last_seen ?? "";
+}
+
+/** Unassigned devices that used a group most recently first: a new or rotated private address. */
 function splitDevices(devices: DeviceListItem[]) {
   const unassigned = devices
-    .filter((d) => d.person_id === null)
-    .sort((a, b) => Number(b.recent.length > 0) - Number(a.recent.length > 0));
-  return { unassigned, assigned: devices.filter((d) => d.person_id !== null) };
+    .filter((d) => d.person_id === null && !d.ignored)
+    .sort((a, b) => lastTouched(b).localeCompare(lastTouched(a)));
+  return {
+    unassigned,
+    assigned: devices.filter((d) => d.person_id !== null),
+    ignored: devices.filter((d) => d.ignored),
+  };
 }
 
 export function DevicesPage() {
@@ -25,7 +34,10 @@ export function DevicesPage() {
   const timeZone = useTimezone();
   return (
     <>
-      <PageHeader title="Devices" description="Devices are seen when they use a catalogue domain." />
+      <PageHeader
+        title="Devices"
+        description="Devices are seen when they use a catalogue domain. Usage is stored only for devices assigned to a person."
+      />
       <div className="grid gap-4">
         <div className="grid gap-4 lg:grid-cols-2">
           <ThisDeviceCard />
@@ -33,14 +45,17 @@ export function DevicesPage() {
         </div>
         <QueryState query={devices}>
           {(list) => {
-            const { unassigned, assigned } = splitDevices(list);
+            const { unassigned, assigned, ignored } = splitDevices(list);
             const shared = { people: people.data ?? [], groups: groups.data ?? [], timeZone };
             return (
               <>
                 <Card>
                   <CardHeader>
                     <CardTitle>Unassigned</CardTitle>
-                    <CardDescription>Their minutes are not charged to anyone.</CardDescription>
+                    <CardDescription>
+                      Only which groups they used and when is kept: no minutes, no bytes. Assigning a device stores
+                      its usage from then on, with no history. Ignore a device to keep nothing about it.
+                    </CardDescription>
                   </CardHeader>
                   <CardContent>
                     {unassigned.length === 0 ? (
@@ -62,6 +77,7 @@ export function DevicesPage() {
                     )}
                   </CardContent>
                 </Card>
+                {ignored.length > 0 && <IgnoredCard devices={ignored} />}
               </>
             );
           }}

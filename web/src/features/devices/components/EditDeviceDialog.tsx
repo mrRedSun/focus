@@ -50,8 +50,10 @@ export function EditDeviceDialog({ device }: { device: Device }) {
         <DialogHeader>
           <DialogTitle>{deviceName(device)}</DialogTitle>
           <DialogDescription>
-            {device.kind === "wireguard" ? "WireGuard peer" : "MAC"} {device.ident}. Reassigning changes charging from now on;
-            run a replay to change past days.
+            {device.kind === "wireguard" ? "WireGuard peer" : "MAC"} {device.ident}.{" "}
+            {device.person_id === null
+              ? "Assigning stores this device's usage from now on; earlier traffic was not kept."
+              : "Reassigning changes charging from now on; run a replay to change past days. Unassigning deletes the device's stored per-minute usage."}
           </DialogDescription>
         </DialogHeader>
         <form id={`device-${String(device.id)}`} onSubmit={(e) => { void onSubmit(e); }} className="grid gap-4" noValidate>

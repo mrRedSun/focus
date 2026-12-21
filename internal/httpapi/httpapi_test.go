@@ -191,6 +191,41 @@ func TestClaimFlow(t *testing.T) {
 	}
 }
 
+func TestIgnoreDevice(t *testing.T) {
+	h, s := newHandler(t)
+	ctx := context.Background()
+	key := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:07"}
+	err := s.CommitPoll(ctx, store.PollCommit{
+		Sightings: []domain.DeviceSighting{{Key: key, IP: netip.MustParseAddr("10.20.0.77"), Hostname: "tablet", At: t0}},
+		Usage:     []domain.UsageDelta{{Device: key, Group: 1, Minute: domain.MinuteOf(t0), Bytes: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := do(t, h, req{method: "GET", path: "/api/devices"})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"touched":[{"group_id":1,"last_seen":"2026-12-21T18:30:00Z"}]`) ||
+		!strings.Contains(w.Body.String(), `"ignored":false`) {
+		t.Fatalf("devices = %d %s", w.Code, w.Body)
+	}
+	dev, _ := s.DeviceByKey(ctx, key)
+	path := "/api/devices/" + jsonNum(float64(dev.ID)) + "/ignored"
+	w, body := do(t, h, req{method: "PUT", path: path, body: `{"ignored":true}`})
+	if w.Code != 200 || body["ignored"] != true || body["hostname"] != "" || body["last_seen"] != nil {
+		t.Fatalf("ignore = %d %v", w.Code, body)
+	}
+	w, _ = do(t, h, req{method: "GET", path: "/api/devices"})
+	if !strings.Contains(w.Body.String(), `"touched":[]`) {
+		t.Fatalf("devices after ignore = %s", w.Body)
+	}
+	w, body = do(t, h, req{method: "PUT", path: path, body: `{"ignored":false}`})
+	if w.Code != 200 || body["ignored"] != false {
+		t.Fatalf("unignore = %d %v", w.Code, body)
+	}
+	if w, _ = do(t, h, req{method: "PUT", path: "/api/devices/999/ignored", body: `{"ignored":true}`}); w.Code != 404 {
+		t.Fatalf("missing device = %d", w.Code)
+	}
+}
+
 func jsonNum(f float64) string { b, _ := json.Marshal(f); return string(b) }
 
 func TestErrorMapping(t *testing.T) {

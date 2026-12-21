@@ -56,6 +56,11 @@ export function ThisDeviceCard() {
               {owner ? `, belongs to ${owner.name}.` : ", not assigned yet."}
             </p>
           )}
+          {!owner && (
+            <p className="mb-4 text-sm text-muted-foreground">
+              Usage is stored from the moment you claim this device; earlier traffic was not kept.
+            </p>
+          )}
           <form onSubmit={(e) => { void onSubmit(e); }} className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end" noValidate>
             <div className="grid gap-1.5">
               <Label htmlFor="claim-person">Belongs to</Label>

@@ -28,6 +28,10 @@ networks:
   clients: [192.168.0.0/16, 10.0.0.0/8]
   # WireGuard peers are identified by their tunnel address instead of a MAC.
   wireguard: [10.99.0.0/24]
+  # Destinations that never leave the network; flows to them are ignored
+  # before any accounting. The client networks are always included; add the
+  # router's own address (DNS on :53) when it is outside them.
+  local: [192.168.1.1/32]
 
 proxy:
   # Only these peers may assert Remote-User and X-Forwarded-For
@@ -38,6 +42,15 @@ attribution:
   # How long a resolved address stays attributed after its last lookup
   # (at least the DNS TTL).
   min_hold: 15m
+  # AdGuard Home writes its query log in batches, so a DNS answer can reach
+  # focus minutes after the connection it explains. The download of a flow
+  # that is still unattributed is kept this long (0s turns this off, at most
+  # 20m: backfilled minutes must stay inside the 60 minutes recomputed after
+  # every poll) and charged to its original minutes when the answer arrives.
+  backfill_window: 15m
+  # At most this many unattributed flows wait for a late answer; drops are
+  # shown on the Collector page.
+  backfill_max_flows: 20000
 
 notifier:
   # Reserved for warnings in phase 3; not used in shadow mode.

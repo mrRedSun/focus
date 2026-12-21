@@ -46,7 +46,8 @@ func newFixture(t *testing.T) *fixture {
 	f.alex, _ = s.CreatePerson(ctx, "Alex", t0)
 	for i, k := range []domain.DeviceKey{f.phone, f.laptop} {
 		ip := netip.AddrFrom4([4]byte{10, 20, 0, byte(20 + i)})
-		if _, err := s.ClaimDevice(ctx, store.Claim{Key: k, IP: ip, Person: f.alex.ID, At: t0}); err != nil {
+		// Claimed two days earlier: usage is stored only from the claim on.
+		if _, err := s.ClaimDevice(ctx, store.Claim{Key: k, IP: ip, Person: f.alex.ID, At: t0.Add(-48 * time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -124,7 +125,7 @@ func TestRecomputeUnionBridgingAndOwnership(t *testing.T) {
 	// Phone 0-2, laptop 2-4 (overlap at 2), a 2-minute pause, laptop 7-8.
 	f.usage(t, f.phone, f.reddit, span(0, 3, 500_000), nil)
 	f.usage(t, f.laptop, f.reddit, map[int]int64{2: 400_000, 3: 400_000, 4: 400_000, 7: 400_000, 8: 400_000, 9: 1000}, nil)
-	// An unassigned device is classified but never charged.
+	// An unassigned device's usage is not even stored, so it is never charged.
 	f.usage(t, f.guest, f.reddit, span(20, 30, 900_000), nil)
 
 	if err := f.l.Recompute(ctx, domain.MinuteRange{From: m - 60, To: m + 60}, m+59); err != nil {
@@ -133,9 +134,9 @@ func TestRecomputeUnionBridgingAndOwnership(t *testing.T) {
 	if got := f.charged(t, f.reddit); !equal(got, []int{0, 1, 2, 3, 4, 5, 6, 7, 8}) {
 		t.Fatalf("charged = %v", got)
 	}
-	rows, _ := f.s.UsageMinutes(ctx, domain.MinuteRange{From: m + 20, To: m + 21})
-	if len(rows) != 1 || !rows[0].Active {
-		t.Fatalf("guest outcome = %+v", rows)
+	rows, _ := f.s.UsageMinutes(ctx, domain.MinuteRange{From: m + 20, To: m + 30})
+	if len(rows) != 0 {
+		t.Fatalf("guest rows = %+v", rows)
 	}
 }
 

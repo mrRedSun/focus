@@ -29,3 +29,25 @@ All notable changes to this project are documented here. The format follows
   pages.
 - Multi-stage Dockerfile (distroless, non-root), Docker Compose example and
   GitHub Actions CI publishing a private image to GHCR.
+- Late DNS attribution: the bytes of a flow that is still unattributed are
+  kept per minute for `attribution.backfill_window` (default 15 min, at most
+  20 min; `attribution.backfill_max_flows` caps the flows) and charged to
+  their original minutes when AdGuard's batched query log delivers the
+  answer, also for flows already gone from conntrack. Pending flows,
+  backfilled bytes and dropped flows are on the Collector page.
+- `networks.local`: flows to destinations inside the client networks or
+  this list (DNS to the router, LAN-to-LAN) are ignored before accounting.
+- Devices can be ignored from the Devices page: only their identity is kept.
+
+### Changed
+
+- Per-minute usage is stored only for devices assigned to a person, from
+  the moment they are assigned (no history). Unassigned devices keep only
+  their identity, last sighting and the last time they used each group;
+  unassigning a device deletes its per-minute usage. Migration 0002 deletes
+  the usage already stored for unassigned devices, keeping that summary.
+
+### Fixed
+
+- Short connections whose DNS answer reached the query log after the
+  connection's bytes were never counted.

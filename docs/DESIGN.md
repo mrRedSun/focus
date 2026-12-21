@@ -235,6 +235,21 @@ only.
   (from the client IP Traefik forwards) and lets the person claim it.
 - The dashboard lists unassigned devices with catalogue traffic, which
   catches a new or rotated private Wi-Fi address.
+- **Only devices assigned to a person have usage stored** (owner decision,
+  2026-12-21: v1 covers only the owner's own devices). Per-minute usage
+  (`usage_minutes`) exists only for assigned devices, and only from the
+  moment they were assigned: claiming a device starts storing its usage
+  then, with no history. An unassigned device keeps its identity (MAC or
+  tunnel address, DHCP hostname, last address), when it was last seen and,
+  per group, the last time it used the group (`device_groups`) — enough
+  for the unassigned list and the claim flow, no minutes and no bytes.
+  Unassigning a device deletes its per-minute usage and keeps only that
+  summary.
+- A device can be **ignored** from the Devices page (only while
+  unassigned): everything but its identity and the flag is deleted, and
+  nothing more is recorded about it. It leaves the unassigned list and is
+  shown in a separate "Ignored" list where it can be un-ignored. Claiming
+  an ignored device ends ignoring it.
 - Known gaps (documented, not solved): mobile data without the VPN; the
   guest Wi-Fi gives a phone a different private MAC (it can be claimed as
   another device); a browser configured with its own DoH provider bypasses
@@ -334,6 +349,33 @@ Choices the design left open, taken while building shadow mode.
   suffix. Suffixes are unique across groups. Limits are placeholders for
   calibration.
 - **Readiness** uses the stored last-success time, so it survives restarts.
+- **Late DNS answers are backfilled.** AdGuard Home buffers query-log
+  entries in memory (`querylog.size_memory`) and writes them in batches, so
+  an answer reaches `querylog.json` 90 s to several minutes after the
+  lookup (longer on a quiet network). A short connection was seen at a poll
+  while its address was still unknown and had no new bytes by the time the
+  answer arrived, so it was never counted (a live test: 3 minutes of
+  requests to Reddit, 0 bytes), and a real session lost its first minutes.
+  Now the collector keeps, per flow that is still unknown, its reply-byte
+  deltas per minute for `attribution.backfill_window` (default 15 min), for
+  live flows and for flows that already left conntrack. When a later answer
+  attributes the flow, the kept bytes are charged to their original minutes
+  (strong → bytes, ambiguous → ambiguous bytes and addresses) in addition to
+  the current delta, and a live flow keeps the classification as usual. The
+  lookup for a pending flow uses the time the flow was first seen, not now,
+  so the answer's TTL/`min_hold` is judged from when the flow ran. Pending
+  flows are capped (`attribution.backfill_max_flows`, default 20 000; drops
+  are counted) and live in memory only: a restart loses them, which is safe
+  (nothing is charged twice). The window is at most 20 min: backfilled
+  minutes (window plus one flow spread of up to 6 min) and the gap bridging
+  they can cause (up to 30 min) must stay inside the 60 minutes recomputed
+  after every poll. Pending flows, backfilled bytes and drops are shown on
+  the Collector page.
+- **Flows that never leave the network are ignored** before the flow
+  tracker: destinations inside the client networks (DNS to the router,
+  LAN-to-LAN) or in `networks.local`. They are most new conntrack entries
+  per poll and can never be catalogue traffic; they no longer count as
+  flows or new flows.
 - **Toolchain.** `go 1.26.5` (newest installed) with `toolchain go1.26.12`,
   because govulncheck reports standard-library vulnerabilities fixed after
   1.26.5. The dashboard uses TypeScript 6.0 because typescript-eslint does not
