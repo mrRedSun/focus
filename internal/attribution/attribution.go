@@ -1,0 +1,139 @@
+// Package attribution remembers which catalogue group each address was
+// resolved for, per client, so conntrack flows can be charged to a group.
+package attribution
+
+import (
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/mrRedSun/focus/internal/catalogue"
+	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/querylog"
+)
+
+// Status is the outcome of looking up a (client, address) pair.
+type Status int
+
+const (
+	// Unknown: the address was not resolved for a strong catalogue name.
+	Unknown Status = iota
+	// Strong: the address belongs to exactly one group's strong names.
+	Strong
+	// Ambiguous: the address was also resolved for another name in the
+	// same window, so its bytes are not counted (the collision rule).
+	Ambiguous
+)
+
+// Result of a lookup.
+type Result struct {
+	Status Status
+	// Groups is the single group for Strong, or every strong group that
+	// claimed the address for Ambiguous.
+	Groups []domain.GroupID
+}
+
+type key struct {
+	client netip.Addr
+	addr   netip.Addr
+}
+
+type entry struct {
+	strong map[domain.GroupID]time.Time // expiry per group
+	other  time.Time                    // expiry of any non-strong sighting
+}
+
+// Tracker holds the attribution table. It is not safe for concurrent use;
+// the collector owns it.
+type Tracker struct {
+	minHold    time.Duration
+	maxEntries int
+	entries    map[key]*entry
+	dropped    int
+}
+
+// New returns a tracker. Entries live max(TTL, minHold) after the address
+// was last seen for the client; at most maxEntries are kept.
+func New(minHold time.Duration, maxEntries int) *Tracker {
+	return &Tracker{minHold: minHold, maxEntries: maxEntries, entries: map[key]*entry{}}
+}
+
+// Observe records the addresses of one answer. match is nil when no name
+// on the chain is in the catalogue. Only strong matches make an address
+// countable; any other sighting (shared, exempt-marker or outside the
+// catalogue) counts as "other" for the collision rule.
+func (t *Tracker) Observe(client netip.Addr, at time.Time, match *catalogue.Match, addrs []querylog.Address) {
+	for _, a := range addrs {
+		k := key{client: client, addr: a.IP}
+		e, ok := t.entries[k]
+		if !ok {
+			if !t.makeRoom(at) {
+				t.dropped++
+				continue
+			}
+			e = &entry{}
+			t.entries[k] = e
+		}
+		expires := at.Add(max(a.TTL, t.minHold))
+		if match != nil && match.Class == domain.ClassStrong {
+			if e.strong == nil {
+				e.strong = map[domain.GroupID]time.Time{}
+			}
+			if expires.After(e.strong[match.Group]) {
+				e.strong[match.Group] = expires
+			}
+		} else if expires.After(e.other) {
+			e.other = expires
+		}
+	}
+}
+
+// Lookup classifies a flow from client to addr at time at.
+func (t *Tracker) Lookup(client, addr netip.Addr, at time.Time) Result {
+	e, ok := t.entries[key{client: client, addr: addr}]
+	if !ok {
+		return Result{}
+	}
+	var groups []domain.GroupID
+	for g, exp := range e.strong {
+		if exp.After(at) {
+			groups = append(groups, g)
+		}
+	}
+	if len(groups) == 0 {
+		return Result{}
+	}
+	slices.Sort(groups)
+	if len(groups) > 1 || e.other.After(at) {
+		return Result{Status: Ambiguous, Groups: groups}
+	}
+	return Result{Status: Strong, Groups: groups}
+}
+
+// Prune drops expired entries.
+func (t *Tracker) Prune(at time.Time) {
+	for k, e := range t.entries {
+		for g, exp := range e.strong {
+			if !exp.After(at) {
+				delete(e.strong, g)
+			}
+		}
+		if len(e.strong) == 0 && !e.other.After(at) {
+			delete(t.entries, k)
+		}
+	}
+}
+
+// Len is the number of entries.
+func (t *Tracker) Len() int { return len(t.entries) }
+
+// Dropped is how many sightings were discarded because the table was full.
+func (t *Tracker) Dropped() int { return t.dropped }
+
+func (t *Tracker) makeRoom(at time.Time) bool {
+	if len(t.entries) < t.maxEntries {
+		return true
+	}
+	t.Prune(at)
+	return len(t.entries) < t.maxEntries
+}
