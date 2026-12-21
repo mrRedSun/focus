@@ -102,6 +102,64 @@ func TestCollisionsAreReplacedEveryPoll(t *testing.T) {
 	}
 }
 
+// TestMigrationAddsRedditSiblingDomainsOnce opens a database at version 4
+// (before the Reddit sibling domains) with the seeded groups as deployed.
+func TestMigrationAddsRedditSiblingDomainsOnce(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "focus.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`}
+	for _, name := range []string{"0001_init.sql", "0002_owner_devices_only.sql", "0003_shared_addresses.sql", "0004_collision_causes.sql"} {
+		body, err := fs.ReadFile(migrations, "migrations/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stmts = append(stmts, string(body))
+	}
+	stmts = append(stmts,
+		`INSERT INTO schema_migrations VALUES (1, 0), (2, 0), (3, 0), (4, 0)`,
+		`INSERT INTO groups (id, name, active_bytes_per_min, audio_max_bytes_per_min, exempt_marker_window_min,
+			foreground_window_min, gap_bridge_min, quota_model, limit_min, updated_at)
+			VALUES (1, 'Reddit', 1, 0, 10, 3, 2, 'daily', 30, 0), (2, 'Gifts', 1, 0, 10, 3, 2, 'daily', 30, 0)`,
+		`INSERT INTO group_domains (group_id, suffix, class) VALUES (1, 'reddit.com', 'strong'), (2, 'redditgifts.com', 'shared')`,
+	)
+	for _, q := range stmts {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+
+	for range 2 { // the second open must not add anything again
+		s, err := Open(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups, err := s.ListGroups(ctx)
+		_ = s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		suffixes := map[string][]string{}
+		for _, g := range groups {
+			for _, d := range g.Domains {
+				suffixes[g.Name] = append(suffixes[g.Name], d.Suffix+" "+string(d.Class))
+			}
+		}
+		want := map[string][]string{
+			"Reddit": {"devvit.net strong", "reddit.com strong", "redditblog.com strong", "reddithelp.com strong"},
+			// A suffix another group already lists stays where it is.
+			"Gifts": {"redditgifts.com shared"},
+		}
+		if !reflect.DeepEqual(suffixes, want) {
+			t.Fatalf("domains = %v, want %v", suffixes, want)
+		}
+	}
+}
+
 func TestSharedBytesAreStoredPerMinute(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()

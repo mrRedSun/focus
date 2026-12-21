@@ -15,6 +15,16 @@ func Seed() []domain.Group {
 				{Suffix: "redditmedia.com", Class: domain.ClassStrong},
 				{Suffix: "redditstatic.com", Class: domain.ClassStrong},
 				{Suffix: "reddit.map.fastly.net", Class: domain.ClassStrong},
+				// Reddit's own names that resolve straight to its Fastly
+				// addresses without a CNAME: a lookup of one would otherwise be
+				// a collision that makes those addresses ambiguous.
+				// webview.devvit.net (Reddit's developer platform) is loaded
+				// inside Reddit itself. Migration 0005 adds them to existing
+				// databases.
+				{Suffix: "devvit.net", Class: domain.ClassStrong},
+				{Suffix: "redditblog.com", Class: domain.ClassStrong},
+				{Suffix: "reddithelp.com", Class: domain.ClassStrong},
+				{Suffix: "redditgifts.com", Class: domain.ClassStrong},
 			},
 			Detection: domain.Detection{
 				ActiveBytesPerMin:     300_000,

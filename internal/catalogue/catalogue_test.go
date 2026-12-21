@@ -38,6 +38,8 @@ func TestMatch(t *testing.T) {
 		{"music.youtube.com", true, youtube, domain.ClassExemptMarker},
 		{"x.music.youtube.com", true, youtube, domain.ClassExemptMarker},
 		{"youtubei.googleapis.com", true, youtube, domain.ClassShared},
+		{"webview.devvit.net", true, reddit, domain.ClassStrong},
+		{"redditblog.com", true, reddit, domain.ClassStrong},
 		{"www.googleapis.com", false, 0, ""},
 		{"com", false, 0, ""},
 		{"", false, 0, ""},
@@ -84,6 +86,7 @@ func TestCovers(t *testing.T) {
 		wantOK bool
 		want   domain.Class
 	}{
+		{"devvit.net", true, domain.ClassStrong},
 		{"reddit.com", true, domain.ClassStrong},
 		{"Reddit.COM.", true, domain.ClassStrong},
 		// music.youtube.com is an exempt marker under youtube.com, so not
