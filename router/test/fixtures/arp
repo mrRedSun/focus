@@ -1,0 +1,3 @@
+IP address       HW type     Flags       HW address            Mask     Device
+10.20.0.20     0x1         0x2         02:00:00:00:00:01     *        br-lan
+10.20.0.23     0x1         0x2         02:00:00:00:00:04     *        br-lan
