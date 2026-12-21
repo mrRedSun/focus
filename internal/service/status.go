@@ -1,0 +1,66 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/mrRedSun/focus/internal/domain"
+)
+
+// StatusStore is the persistence the status service needs.
+type StatusStore interface {
+	CollectorStatus(ctx context.Context) (domain.CollectorStatus, error)
+	Ping(ctx context.Context) error
+}
+
+// Status reports collector health.
+type Status struct {
+	store    StatusStore
+	interval time.Duration
+	now      func() time.Time
+}
+
+// NewStatus returns the status service.
+func NewStatus(s StatusStore, pollInterval time.Duration, now func() time.Time) *Status {
+	return &Status{store: s, interval: pollInterval, now: now}
+}
+
+// CollectorView is the collector status with derived readiness.
+type CollectorView struct {
+	domain.CollectorStatus
+	PollInterval time.Duration
+	Ready        bool
+}
+
+// Collector returns the collector status.
+func (s *Status) Collector(ctx context.Context) (CollectorView, error) {
+	st, err := s.store.CollectorStatus(ctx)
+	if err != nil {
+		return CollectorView{}, err
+	}
+	return CollectorView{CollectorStatus: st, PollInterval: s.interval, Ready: s.fresh(st)}, nil
+}
+
+// Ready returns nil when the database answers and the last successful
+// poll is younger than three poll intervals.
+func (s *Status) Ready(ctx context.Context) error {
+	if err := s.store.Ping(ctx); err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	st, err := s.store.CollectorStatus(ctx)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	if !s.fresh(st) {
+		if st.LastSuccessAt.IsZero() {
+			return fmt.Errorf("no successful poll yet")
+		}
+		return fmt.Errorf("last successful poll %s ago", s.now().Sub(st.LastSuccessAt).Round(time.Second))
+	}
+	return nil
+}
+
+func (s *Status) fresh(st domain.CollectorStatus) bool {
+	return !st.LastSuccessAt.IsZero() && s.now().Sub(st.LastSuccessAt) < 3*s.interval
+}
