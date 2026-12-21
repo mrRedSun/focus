@@ -163,3 +163,17 @@ func TestMissingFile(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+func TestExampleConfigLoads(t *testing.T) {
+	// The example is the documented starting point; it must stay valid
+	// apart from the placeholder host key.
+	c, err := Load(filepath.Join("..", "..", "deploy", "config.example.yaml"), env(map[string]string{
+		"FOCUS_ROUTER_KNOWN_HOST_KEY": hostKeyLine(t),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PollInterval != time.Minute || c.Router.Host != "router.example" || len(c.ClientNets) != 2 {
+		t.Fatalf("example config = %+v", c)
+	}
+}

@@ -2,7 +2,7 @@
 //
 //	focus serve      [-config focus.yaml]
 //	focus replay     [-config focus.yaml] -from YYYY-MM-DD -to YYYY-MM-DD
-//	focus healthcheck [-url http://127.0.0.1:8080/healthz]
+//	focus healthcheck [-url http://127.0.0.1:8080/healthz]  (port from FOCUS_LISTEN)
 //	focus version
 package main
 
@@ -78,7 +78,7 @@ func run(args []string, log *slog.Logger) error {
 		}
 		return replay(ctx, cfg, *from, *to, log)
 	case "healthcheck":
-		url := fs.String("url", "http://127.0.0.1:8080/healthz", "health endpoint")
+		url := fs.String("url", healthURL(os.Getenv("FOCUS_LISTEN")), "health endpoint")
 		if err := fs.Parse(args[1:]); err != nil {
 			return usageError{err.Error()}
 		}

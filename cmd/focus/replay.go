@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -63,6 +64,16 @@ func replayRange(from, to string, loc *time.Location, now time.Time) (domain.Min
 		return r, fmt.Errorf("the range is in the future")
 	}
 	return r, nil
+}
+
+// healthURL is the local health endpoint for a listen address such as
+// ":8080" or "0.0.0.0:9000".
+func healthURL(listen string) string {
+	port := "8080"
+	if _, p, err := net.SplitHostPort(listen); err == nil && p != "" {
+		port = p
+	}
+	return "http://" + net.JoinHostPort("127.0.0.1", port) + "/healthz"
 }
 
 // healthcheck is for the container HEALTHCHECK (the runtime image has no

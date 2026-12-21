@@ -64,3 +64,16 @@ func TestHealthcheck(t *testing.T) {
 		t.Fatal("503 accepted")
 	}
 }
+
+func TestHealthURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"":             "http://127.0.0.1:8080/healthz",
+		":8080":        "http://127.0.0.1:8080/healthz",
+		"0.0.0.0:9000": "http://127.0.0.1:9000/healthz",
+		"garbage":      "http://127.0.0.1:8080/healthz",
+	} {
+		if got := healthURL(in); got != want {
+			t.Errorf("healthURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
