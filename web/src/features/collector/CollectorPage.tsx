@@ -1,11 +1,12 @@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/app/PageHeader";
 import { QueryState } from "@/app/QueryState";
 import { useTimezone } from "@/features/me/queries";
 import { formatBytes, formatDateTime } from "@/lib/format";
-import type { SharedTable } from "./api";
+import type { CollisionGroup, SharedTable } from "./api";
 import { useCollectorStatus } from "./queries";
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
@@ -48,6 +49,77 @@ function SharedListCard({ shared }: { shared: SharedTable }) {
             hint="Sightings not kept because the list was full; raise attribution.shared_max_entries"
           />
         </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+function causeLabel(domain: string, kind: "other" | "shared"): string {
+  if (domain === "") return kind === "shared" ? "Not recorded (shared names)" : "Not recorded";
+  return domain;
+}
+
+function CollisionsCard({ groups, shared, when }: { groups: CollisionGroup[]; shared: SharedTable; when: (iso: string | null) => string }) {
+  const total = (id: number) => {
+    const g = shared.groups.find((x) => x.group_id === id);
+    return g ? g.exclusive + g.ambiguous : 0;
+  };
+  return (
+    <Card className="md:col-span-2">
+      <CardHeader>
+        <CardTitle>Collisions</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          A group's address is ambiguous, and its bytes do not count, when it also answered a name that is not one of the
+          group's strong names. If a domain below is the same service, add it to the group: its addresses count again
+          from the next poll.
+        </p>
+        {groups.map((g) => (
+          <section key={g.group_id} aria-label={`${g.name} collisions`}>
+            <h3 className="text-sm font-medium">{g.name}</h3>
+            {g.causes.length === 0 ? (
+              <p className="py-2 text-sm text-muted-foreground">No collisions.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Domain</TableHead>
+                    <TableHead className="text-right" title="Addresses of this group the domain also answered">
+                      Addresses
+                    </TableHead>
+                    <TableHead className="text-right">Last seen</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {g.causes.map((c) => (
+                    <TableRow key={`${c.kind}:${c.domain}`}>
+                      <TableCell
+                        className="break-all"
+                        title={
+                          c.domain === ""
+                            ? "Seen before causes were recorded, or beyond the last 4 per address; expires after the shared list's retention"
+                            : undefined
+                        }
+                      >
+                        {causeLabel(c.domain, c.kind)}
+                        {c.kind === "shared" && c.domain !== "" && (
+                          <Badge variant="secondary" className="ml-2" title="A shared-class catalogue name; it never makes bytes count">
+                            shared name
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {String(c.addresses)} of {String(Math.max(total(g.group_id), c.addresses))}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{when(c.last_seen)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </section>
+        ))}
       </CardContent>
     </Card>
   );
@@ -130,6 +202,7 @@ export function CollectorPage() {
               </CardContent>
             </Card>
             <SharedListCard shared={s.shared} />
+            <CollisionsCard groups={s.collisions} shared={s.shared} when={when} />
           </div>
         )}
       </QueryState>

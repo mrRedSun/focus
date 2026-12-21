@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { mockApi, renderWithProviders } from "@/test/render";
 import { CollectorPage } from "./CollectorPage";
 import type { CollectorStatus } from "./api";
@@ -32,11 +32,24 @@ const status: CollectorStatus = {
       { group_id: 2, name: "YouTube", exclusive: 300, ambiguous: 12 },
     ],
   },
+  collisions: [
+    {
+      group_id: 1,
+      name: "Reddit",
+      causes: [
+        { domain: "devvit.net", kind: "other", addresses: 4, last_seen: "2026-12-21T17:59:00Z" },
+        { domain: "", kind: "other", addresses: 2, last_seen: "2026-12-20T10:00:00Z" },
+      ],
+    },
+    { group_id: 2, name: "YouTube", causes: [] },
+  ],
 };
+
+const me = { user: "alex", client_ip: "10.0.0.2", timezone: "UTC", pending: false, outside: false, resolved: false, device: null };
 
 describe("CollectorPage", () => {
   it("shows the shared address list per group", async () => {
-    mockApi({ "GET /api/collector": status, "GET /api/me": { user: "alex", client_ip: "10.0.0.2", timezone: "UTC", pending: false, outside: false, resolved: false, device: null } });
+    mockApi({ "GET /api/collector": status, "GET /api/me": me });
     renderWithProviders(<CollectorPage />);
     expect(await screen.findByText("Shared address list")).toBeInTheDocument();
     expect(screen.getByText("Fallback on")).toBeInTheDocument();
@@ -44,5 +57,18 @@ describe("CollectorPage", () => {
     expect(screen.getByText("40 exclusive · 7 ambiguous")).toBeInTheDocument();
     expect(screen.getByText("300 exclusive · 12 ambiguous")).toBeInTheDocument();
     expect(screen.getByText("2.5 MB")).toBeInTheDocument();
+  });
+
+  it("shows what makes each group's addresses ambiguous", async () => {
+    mockApi({ "GET /api/collector": status, "GET /api/me": me });
+    renderWithProviders(<CollectorPage />);
+    const reddit = await screen.findByRole("region", { name: "Reddit collisions" });
+    expect(within(reddit).getByText("devvit.net")).toBeInTheDocument();
+    // Out of the group's 47 recent addresses (40 exclusive + 7 ambiguous).
+    expect(within(reddit).getByText("4 of 47")).toBeInTheDocument();
+    expect(within(reddit).getByText("Not recorded")).toBeInTheDocument();
+    expect(screen.getByText(/add it to the group/)).toBeInTheDocument();
+    const youtube = screen.getByRole("region", { name: "YouTube collisions" });
+    expect(within(youtube).getByText("No collisions.")).toBeInTheDocument();
   });
 });

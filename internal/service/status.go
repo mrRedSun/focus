@@ -13,6 +13,7 @@ import (
 type StatusStore interface {
 	CollectorStatus(ctx context.Context) (domain.CollectorStatus, error)
 	SharedSummary(ctx context.Context) ([]store.SharedGroupStat, error)
+	Collisions(ctx context.Context) ([]store.GroupCollisions, error)
 	Ping(ctx context.Context) error
 }
 
@@ -44,6 +45,9 @@ type CollectorView struct {
 	SharedFallback bool
 	// SharedGroups are the shared address table's counts per group.
 	SharedGroups []store.SharedGroupStat
+	// Collisions are, per group, the causes that make its addresses
+	// ambiguous in the shared address table.
+	Collisions []store.GroupCollisions
 }
 
 // Collector returns the collector status.
@@ -56,9 +60,13 @@ func (s *Status) Collector(ctx context.Context) (CollectorView, error) {
 	if err != nil {
 		return CollectorView{}, err
 	}
+	collisions, err := s.store.Collisions(ctx)
+	if err != nil {
+		return CollectorView{}, err
+	}
 	return CollectorView{
 		CollectorStatus: st, PollInterval: s.settings.PollInterval, Ready: s.fresh(st),
-		SharedFallback: s.settings.SharedFallback, SharedGroups: groups,
+		SharedFallback: s.settings.SharedFallback, SharedGroups: groups, Collisions: collisions,
 	}, nil
 }
 

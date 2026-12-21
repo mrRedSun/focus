@@ -23,7 +23,10 @@ export function HistoryTable({ groupId, days }: Props) {
           <TableHead className="text-right" title="Minutes in an exempt mode (music, background audio)">
             Exempt
           </TableHead>
-          <TableHead className="text-right" title="Device-minutes with ambiguous addresses (not counted)">
+          <TableHead
+            className="text-right"
+            title="Device-minutes with ambiguous addresses, and their data (not counted; see Collisions on the Collector page)"
+          >
             Ambig.
           </TableHead>
           <TableHead className="hidden text-right sm:table-cell">Data</TableHead>
@@ -47,7 +50,12 @@ export function HistoryTable({ groupId, days }: Props) {
               <TableCell className="text-right font-medium tabular-nums">{g?.charged_min ?? 0}</TableCell>
               <TableCell className="text-right tabular-nums">{g?.active_device_min ?? 0}</TableCell>
               <TableCell className="text-right tabular-nums">{g?.exempt_min ?? 0}</TableCell>
-              <TableCell className="text-right tabular-nums">{g?.ambiguous_min ?? 0}</TableCell>
+              <TableCell className="text-right tabular-nums">
+                {g?.ambiguous_min ?? 0}
+                {(g?.ambiguous_bytes ?? 0) > 0 && (
+                  <span className="hidden text-muted-foreground sm:inline"> · {formatBytes(g?.ambiguous_bytes ?? 0)}</span>
+                )}
+              </TableCell>
               <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatBytes(g?.bytes ?? 0)}</TableCell>
               <TableCell className="hidden text-right tabular-nums sm:table-cell">
                 {formatShare(g?.shared_bytes ?? 0, g?.bytes ?? 0)} · {g?.shared_active_min ?? 0} min

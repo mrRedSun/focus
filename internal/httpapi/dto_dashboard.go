@@ -106,25 +106,41 @@ func toHistory(h service.History) historyDTO {
 }
 
 type collectorDTO struct {
-	Ready           bool           `json:"ready"`
-	PollIntervalSec int            `json:"poll_interval_sec"`
-	LastPollAt      *string        `json:"last_poll_at"`
-	LastSuccessAt   *string        `json:"last_success_at"`
-	LastError       string         `json:"last_error"`
-	LastDurationMS  int64          `json:"last_duration_ms"`
-	RouterNow       *string        `json:"router_now"`
-	Flows           int            `json:"flows"`
-	NewFlows        int            `json:"new_flows"`
-	QuerylogLines   int            `json:"querylog_lines"`
-	QuerylogBytes   int64          `json:"querylog_bytes"`
-	SkippedBytes    int64          `json:"skipped_bytes"`
-	ParseErrors     int            `json:"parse_errors"`
-	UnresolvedIPs   int            `json:"unresolved_ips"`
-	AttributionSize int            `json:"attribution_size"`
-	PendingFlows    int            `json:"pending_flows"`
-	BackfilledBytes int64          `json:"backfilled_bytes"`
-	PendingDropped  int            `json:"pending_dropped"`
-	Shared          sharedTableDTO `json:"shared"`
+	Ready           bool                `json:"ready"`
+	PollIntervalSec int                 `json:"poll_interval_sec"`
+	LastPollAt      *string             `json:"last_poll_at"`
+	LastSuccessAt   *string             `json:"last_success_at"`
+	LastError       string              `json:"last_error"`
+	LastDurationMS  int64               `json:"last_duration_ms"`
+	RouterNow       *string             `json:"router_now"`
+	Flows           int                 `json:"flows"`
+	NewFlows        int                 `json:"new_flows"`
+	QuerylogLines   int                 `json:"querylog_lines"`
+	QuerylogBytes   int64               `json:"querylog_bytes"`
+	SkippedBytes    int64               `json:"skipped_bytes"`
+	ParseErrors     int                 `json:"parse_errors"`
+	UnresolvedIPs   int                 `json:"unresolved_ips"`
+	AttributionSize int                 `json:"attribution_size"`
+	PendingFlows    int                 `json:"pending_flows"`
+	BackfilledBytes int64               `json:"backfilled_bytes"`
+	PendingDropped  int                 `json:"pending_dropped"`
+	Shared          sharedTableDTO      `json:"shared"`
+	Collisions      []collisionGroupDTO `json:"collisions"`
+}
+
+type collisionDTO struct {
+	// Domain is the registrable domain of the colliding names; empty for
+	// sightings stored without a cause.
+	Domain    string               `json:"domain"`
+	Kind      domain.CollisionKind `json:"kind"`
+	Addresses int                  `json:"addresses"`
+	LastSeen  *string              `json:"last_seen"`
+}
+
+type collisionGroupDTO struct {
+	GroupID domain.GroupID `json:"group_id"`
+	Name    string         `json:"name"`
+	Causes  []collisionDTO `json:"causes"`
 }
 
 type sharedGroupDTO struct {
@@ -150,8 +166,20 @@ func toCollector(v service.CollectorView) collectorDTO {
 		QuerylogLines: v.QuerylogLines, QuerylogBytes: v.QuerylogBytes, SkippedBytes: v.SkippedBytes,
 		ParseErrors: v.ParseErrors, UnresolvedIPs: v.UnresolvedIPs, AttributionSize: v.AttributionSize,
 		PendingFlows: v.PendingFlows, BackfilledBytes: v.BackfilledBytes, PendingDropped: v.PendingDropped,
-		Shared: toSharedTable(v),
+		Shared: toSharedTable(v), Collisions: toCollisions(v),
 	}
+}
+
+func toCollisions(v service.CollectorView) []collisionGroupDTO {
+	out := []collisionGroupDTO{}
+	for _, g := range v.Collisions {
+		gd := collisionGroupDTO{GroupID: g.Group, Name: g.Name, Causes: []collisionDTO{}}
+		for _, c := range g.Causes {
+			gd.Causes = append(gd.Causes, collisionDTO{Domain: c.Domain, Kind: c.Kind, Addresses: c.Addresses, LastSeen: ts(c.LastSeen)})
+		}
+		out = append(out, gd)
+	}
+	return out
 }
 
 func toSharedTable(v service.CollectorView) sharedTableDTO {
