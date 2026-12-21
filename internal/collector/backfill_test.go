@@ -68,7 +68,7 @@ func runLate(t *testing.T, window time.Duration, maxFlows int, steps []lateStep)
 			current = append(current, netdata.Flow{Key: key, ReplyBytes: st.counters[port]})
 		}
 		p := newPollState(groups, settings(), nil)
-		p.ingestFlows(current, at, ft, attr, res.pending)
+		p.ingestFlows(current, at, ft, attr, nil, res.pending)
 		attr.Prune(at)
 		res.backfilled += p.backfilled
 		for b, d := range p.buckets {
@@ -273,7 +273,7 @@ func TestLocalDestinationsAreIgnored(t *testing.T) {
 			flow("10.20.0.30", 40100+uint16(i), n), // LAN to LAN
 			flow("192.0.2.1", 40200+uint16(i), n),  // networks.local
 			flow(fastly, 40300+uint16(i), n),
-		}, t0.Add(time.Duration(i)*time.Minute), ft, attr, pending)
+		}, t0.Add(time.Duration(i)*time.Minute), ft, attr, nil, pending)
 		if u.Flows != 1 || (i == 1 && u.NewFlows != 1) {
 			t.Fatalf("poll %d: flows %d new %d, want only the external flow", i, u.Flows, u.NewFlows)
 		}

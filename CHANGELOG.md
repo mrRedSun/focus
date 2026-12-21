@@ -38,6 +38,19 @@ All notable changes to this project are documented here. The format follows
 - `networks.local`: flows to destinations inside the client networks or
   this list (DNS to the router, LAN-to-LAN) are ignored before accounting.
 - Devices can be ignored from the Devices page: only their identity is kept.
+- Shared address table: address → group facts learned from every client's
+  DNS answers (never which device looked an address up), kept in SQLite
+  (migration 0003) for `attribution.shared_retention` (default 14 days) and
+  bounded by `attribution.shared_max_entries` (default 200 000). A flow the
+  device's own answers do not explain is attributed through it when the
+  address is exclusive to one group (at least
+  `attribution.shared_min_sightings` strong sightings, default 2, and no
+  other name, group or shared-class name within the retention), including
+  pending flows waiting for a late answer. The device's own result always
+  wins; `attribution.shared_fallback: false` turns the fallback off.
+  Per-minute usage stores the bytes attributed this way (`shared_bytes`);
+  History shows their share per day and group, and the Collector page shows
+  the table per group, drops and bytes attributed through it.
 
 ### Changed
 

@@ -1,5 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatShare } from "@/lib/format";
 import type { HistoryDay } from "../types";
 
 interface Props {
@@ -27,6 +27,12 @@ export function HistoryTable({ groupId, days }: Props) {
             Ambig.
           </TableHead>
           <TableHead className="hidden text-right sm:table-cell">Data</TableHead>
+          <TableHead
+            className="hidden text-right sm:table-cell"
+            title="Share of the data, and active device-minutes, attributed through the shared address list (traffic the device did not look up through AdGuard itself)"
+          >
+            Shared
+          </TableHead>
           <TableHead className="text-right" title="Would-be blocks started this day">
             Blocks
           </TableHead>
@@ -43,6 +49,9 @@ export function HistoryTable({ groupId, days }: Props) {
               <TableCell className="text-right tabular-nums">{g?.exempt_min ?? 0}</TableCell>
               <TableCell className="text-right tabular-nums">{g?.ambiguous_min ?? 0}</TableCell>
               <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatBytes(g?.bytes ?? 0)}</TableCell>
+              <TableCell className="hidden text-right tabular-nums sm:table-cell">
+                {formatShare(g?.shared_bytes ?? 0, g?.bytes ?? 0)} · {g?.shared_active_min ?? 0} min
+              </TableCell>
               <TableCell className="text-right tabular-nums">{g?.would_be_blocks ?? 0}</TableCell>
             </TableRow>
           );

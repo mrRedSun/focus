@@ -74,9 +74,39 @@ func TestLoadFile(t *testing.T) {
 	if c.AddressHold != 15*time.Minute || c.BackfillWindow != 15*time.Minute || c.BackfillMaxFlows != 20_000 {
 		t.Errorf("attribution = %v %v %d", c.AddressHold, c.BackfillWindow, c.BackfillMaxFlows)
 	}
+	if c.Shared != (Shared{Fallback: true, Retention: 14 * 24 * time.Hour, MinSightings: 2, MaxEntries: 200_000}) {
+		t.Errorf("shared = %+v", c.Shared)
+	}
 	// networks.local defaults to the client networks.
 	if len(c.LocalNets) != 2 || c.LocalNets[0] != c.ClientNets[0] {
 		t.Errorf("local = %v", c.LocalNets)
+	}
+}
+
+func TestSharedAddressSettings(t *testing.T) {
+	body := validYAML(t) + `
+attribution:
+  shared_fallback: false
+  shared_retention: 72h
+  shared_min_sightings: 5
+  shared_max_entries: 5000
+`
+	c, err := Load(writeConfig(t, body), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Shared != (Shared{Fallback: false, Retention: 72 * time.Hour, MinSightings: 5, MaxEntries: 5000}) {
+		t.Errorf("shared = %+v", c.Shared)
+	}
+	c, err = Load(writeConfig(t, body), env(map[string]string{
+		"FOCUS_SHARED_FALLBACK": "true", "FOCUS_SHARED_RETENTION": "24h",
+		"FOCUS_SHARED_MIN_SIGHTINGS": "3", "FOCUS_SHARED_MAX_ENTRIES": "9000",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Shared != (Shared{Fallback: true, Retention: 24 * time.Hour, MinSightings: 3, MaxEntries: 9000}) {
+		t.Errorf("shared from env = %+v", c.Shared)
 	}
 }
 
@@ -170,9 +200,22 @@ func TestInvalid(t *testing.T) {
 		},
 		"backfill cap":     {env: map[string]string{"FOCUS_BACKFILL_MAX_FLOWS": "10"}, want: "attribution.backfill_max_flows"},
 		"backfill cap nan": {env: map[string]string{"FOCUS_BACKFILL_MAX_FLOWS": "lots"}, want: "FOCUS_BACKFILL_MAX_FLOWS"},
-		"local cidr":       {env: map[string]string{"FOCUS_LOCAL_CIDRS": "router"}, want: "networks.local"},
-		"notifier":         {env: map[string]string{"FOCUS_NOTIFIER_URL": "ftp://x"}, want: "notifier.url"},
-		"bad yaml":         {edit: func(s string) string { return s + "router: [\n" }, want: "parse config"},
+		"shared retention too long": {
+			env:  map[string]string{"FOCUS_SHARED_RETENTION": "721h"},
+			want: "attribution.shared_retention: must be between 1h0m0s and 720h0m0s",
+		},
+		"shared retention too short": {env: map[string]string{"FOCUS_SHARED_RETENTION": "30m"}, want: "attribution.shared_retention"},
+		"shared min sightings":       {env: map[string]string{"FOCUS_SHARED_MIN_SIGHTINGS": "0"}, want: "attribution.shared_min_sightings: must be 1 to 1000"},
+		"shared max entries":         {env: map[string]string{"FOCUS_SHARED_MAX_ENTRIES": "10"}, want: "attribution.shared_max_entries: must be 1000 to 2000000"},
+		"shared max entries nan":     {env: map[string]string{"FOCUS_SHARED_MAX_ENTRIES": "many"}, want: "FOCUS_SHARED_MAX_ENTRIES"},
+		"shared fallback not bool":   {env: map[string]string{"FOCUS_SHARED_FALLBACK": "maybe"}, want: "FOCUS_SHARED_FALLBACK"},
+		"shared fallback yaml": {
+			edit: func(s string) string { return s + "attribution:\n  shared_fallback: sometimes\n" },
+			want: "parse config",
+		},
+		"local cidr": {env: map[string]string{"FOCUS_LOCAL_CIDRS": "router"}, want: "networks.local"},
+		"notifier":   {env: map[string]string{"FOCUS_NOTIFIER_URL": "ftp://x"}, want: "notifier.url"},
+		"bad yaml":   {edit: func(s string) string { return s + "router: [\n" }, want: "parse config"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

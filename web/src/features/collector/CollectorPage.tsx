@@ -5,6 +5,7 @@ import { PageHeader } from "@/app/PageHeader";
 import { QueryState } from "@/app/QueryState";
 import { useTimezone } from "@/features/me/queries";
 import { formatBytes, formatDateTime } from "@/lib/format";
+import type { SharedTable } from "./api";
 import { useCollectorStatus } from "./queries";
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
@@ -15,6 +16,40 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
       </dt>
       <dd className="text-sm font-medium tabular-nums">{value}</dd>
     </div>
+  );
+}
+
+function SharedListCard({ shared }: { shared: SharedTable }) {
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle>Shared address list</CardTitle>
+        <Badge variant="secondary">{shared.fallback ? "Fallback on" : "Fallback off"}</Badge>
+      </CardHeader>
+      <CardContent>
+        <dl>
+          <Stat label="Addresses" value={String(shared.size)} hint="Addresses learned from every client's DNS answers (no device is recorded)" />
+          {shared.groups.map((g) => (
+            <Stat
+              key={g.group_id}
+              label={g.name}
+              value={`${String(g.exclusive)} exclusive · ${String(g.ambiguous)} ambiguous`}
+              hint="Exclusive addresses are used for flows without their own DNS answer; ambiguous ones also answered other names or groups, or were seen too rarely"
+            />
+          ))}
+          <Stat
+            label="Attributed since start"
+            value={formatBytes(shared.bytes)}
+            hint="Bytes counted through the shared list because the device had no DNS answer of its own"
+          />
+          <Stat
+            label="Dropped since start"
+            value={String(shared.dropped)}
+            hint="Sightings not kept because the list was full; raise attribution.shared_max_entries"
+          />
+        </dl>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -94,6 +129,7 @@ export function CollectorPage() {
                 </dl>
               </CardContent>
             </Card>
+            <SharedListCard shared={s.shared} />
           </div>
         )}
       </QueryState>

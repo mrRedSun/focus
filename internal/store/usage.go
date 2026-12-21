@@ -16,9 +16,14 @@ type PollCommit struct {
 	Sightings []domain.DeviceSighting
 	Usage     []domain.UsageDelta
 	Status    domain.CollectorStatus
+	// Shared is what changed in the shared address table this poll.
+	Shared domain.SharedChanges
+	// SharedSummary replaces the per-group counts of the shared table.
+	SharedSummary []domain.SharedGroupCount
 }
 
-// CommitPoll upserts devices, adds the usage deltas and stores the status.
+// CommitPoll upserts devices, adds the usage deltas, writes the shared
+// address table's changes and stores the status.
 // Usage for a device without a sighting is an error.
 //
 // Only devices assigned to a person get per-minute usage, and only from the
@@ -36,11 +41,12 @@ func (s *Store) CommitPoll(ctx context.Context, c PollCommit) error {
 			devices[sg.Key] = d
 		}
 		usage, err := tx.PrepareContext(ctx, `
-			INSERT INTO usage_minutes (device_id, group_id, minute, bytes, ambiguous_bytes, ambiguous_addrs, shared_lookup, marker_lookup)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO usage_minutes (device_id, group_id, minute, bytes, ambiguous_bytes, ambiguous_addrs, shared_bytes, shared_lookup, marker_lookup)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (device_id, group_id, minute) DO UPDATE SET
 				bytes = bytes + excluded.bytes,
 				ambiguous_bytes = ambiguous_bytes + excluded.ambiguous_bytes,
+				shared_bytes = shared_bytes + excluded.shared_bytes,
 				ambiguous_addrs = MAX(ambiguous_addrs, excluded.ambiguous_addrs),
 				shared_lookup = MAX(shared_lookup, excluded.shared_lookup),
 				marker_lookup = MAX(marker_lookup, excluded.marker_lookup)`)
@@ -66,11 +72,17 @@ func (s *Store) CommitPoll(ctx context.Context, c PollCommit) error {
 				}
 			case u.Minute >= d.usageFrom:
 				_, err := usage.ExecContext(ctx, d.id, u.Group, u.Minute, u.Bytes, u.AmbiguousBytes, u.AmbiguousAddrs,
-					boolInt(u.SharedLookup), boolInt(u.MarkerLookup))
+					u.SharedBytes, boolInt(u.SharedLookup), boolInt(u.MarkerLookup))
 				if err != nil {
 					return err
 				}
 			}
+		}
+		if err := writeShared(ctx, tx, c.Shared); err != nil {
+			return fmt.Errorf("shared addresses: %w", err)
+		}
+		if err := writeSharedSummary(ctx, tx, c.SharedSummary); err != nil {
+			return fmt.Errorf("shared address summary: %w", err)
 		}
 		return writeStatus(ctx, tx, c.Status)
 	})
@@ -121,7 +133,7 @@ func upsertSighting(ctx context.Context, tx *sql.Tx, sg domain.DeviceSighting) (
 // UsageMinutes returns raw rows in r ordered by device, group and minute.
 func (s *Store) UsageMinutes(ctx context.Context, r domain.MinuteRange) ([]domain.UsageMinute, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT device_id, group_id, minute, bytes, ambiguous_bytes, ambiguous_addrs, shared_lookup, marker_lookup, active, exempt
+		SELECT device_id, group_id, minute, bytes, ambiguous_bytes, ambiguous_addrs, shared_bytes, shared_lookup, marker_lookup, active, exempt
 		FROM usage_minutes WHERE minute >= ? AND minute < ?
 		ORDER BY device_id, group_id, minute`, r.From, r.To)
 	if err != nil {
@@ -131,7 +143,7 @@ func (s *Store) UsageMinutes(ctx context.Context, r domain.MinuteRange) ([]domai
 	var out []domain.UsageMinute
 	for rows.Next() {
 		var u domain.UsageMinute
-		if err := rows.Scan(&u.Device, &u.Group, &u.Minute, &u.Bytes, &u.AmbiguousBytes, &u.AmbiguousAddrs,
+		if err := rows.Scan(&u.Device, &u.Group, &u.Minute, &u.Bytes, &u.AmbiguousBytes, &u.AmbiguousAddrs, &u.SharedBytes,
 			&u.SharedLookup, &u.MarkerLookup, &u.Active, &u.Exempt); err != nil {
 			return nil, err
 		}

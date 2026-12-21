@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 type Store interface {
 	ListGroups(ctx context.Context) ([]domain.Group, error)
 	CollectorStatus(ctx context.Context) (domain.CollectorStatus, error)
+	SharedAddresses(ctx context.Context) ([]domain.SharedAddress, error)
 	CommitPoll(ctx context.Context, c store.PollCommit) error
 	RecordPollFailure(ctx context.Context, at time.Time, d time.Duration, msg string) error
 	Prune(ctx context.Context, rawBefore, chargedBefore domain.Minute) error
@@ -47,6 +50,11 @@ type Settings struct {
 	// (config.MaxBackfillWindow).
 	BackfillWindow   time.Duration
 	BackfillMaxFlows int
+	// SharedFallback attributes a flow through the shared address table
+	// when the device's own answers leave it Unknown. The table is learned
+	// and stored either way.
+	SharedFallback bool
+	Shared         attribution.SharedSettings
 }
 
 const (
@@ -74,10 +82,17 @@ type Collector struct {
 	now      func() time.Time
 
 	attr    *attribution.Tracker
+	shared  *attribution.SharedTable
 	flows   *flows.Tracker[attribution.Result]
 	pending *pendingFlows
 	// backfilled is the bytes charged late since the collector started.
 	backfilled int64
+	// sharedBytes is the strong bytes attributed through the shared table
+	// since the collector started.
+	sharedBytes int64
+	// strongNames is each group's strong suffixes at the last poll, so the
+	// shared table forgets a group whose strong names changed.
+	strongNames map[domain.GroupID]string
 
 	started   bool
 	request   router.Cursor
@@ -92,7 +107,8 @@ type Collector struct {
 func New(link router.Link, s Store, ledger Recomputer, settings Settings, log *slog.Logger) *Collector {
 	return &Collector{
 		link: link, store: s, ledger: ledger, settings: settings, log: log, now: time.Now,
-		attr: attribution.New(settings.AddressHold, maxAttribution),
+		attr:   attribution.New(settings.AddressHold, maxAttribution),
+		shared: attribution.NewShared(settings.Shared),
 		// Deltas older than three intervals are dropped rather than charged
 		// in one burst.
 		flows:   flows.New[attribution.Result](3 * settings.PollInterval),
@@ -151,13 +167,20 @@ func (c *Collector) Poll(ctx context.Context) error {
 	c.neighbors = neighbors
 	c.mu.Unlock()
 
+	c.forgetChangedGroups(groups)
 	p := newPollState(groups, c.settings, neighbors)
 	read := snap.QuerylogLines(c.aligned)
-	p.ingestQuerylog(read.Lines, c.attr)
+	p.ingestQuerylog(read.Lines, c.attr, c.shared)
 	conntrack, cres := netdata.ParseConntrack(snap.Conntrack)
-	update := p.ingestFlows(conntrack, snap.Now, c.flows, c.attr, c.pending)
+	var fallback *attribution.SharedTable
+	if c.settings.SharedFallback {
+		fallback = c.shared
+	}
+	update := p.ingestFlows(conntrack, snap.Now, c.flows, c.attr, fallback, c.pending)
 	c.attr.Prune(snap.Now)
+	c.shared.Prune(snap.Now)
 	c.backfilled += p.backfilled
+	c.sharedBytes += p.sharedBytes
 
 	sightings, usage := p.result(snap.Now)
 	status := domain.CollectorStatus{
@@ -168,10 +191,16 @@ func (c *Collector) Poll(ctx context.Context) error {
 		UnresolvedIPs: len(p.unresolved), AttributionSize: c.attr.Len(),
 		CursorInode: read.Next.Inode, CursorOffset: read.Next.Offset,
 		PendingFlows: c.pending.len(), BackfilledBytes: c.backfilled, PendingDropped: c.pending.dropped,
+		SharedSize: c.shared.Len(), SharedDropped: c.shared.Dropped(), SharedBytes: c.sharedBytes,
 	}
-	if err := c.store.CommitPoll(ctx, store.PollCommit{Sightings: sightings, Usage: usage, Status: status}); err != nil {
+	commit := store.PollCommit{
+		Sightings: sightings, Usage: usage, Status: status,
+		Shared: c.shared.Changes(), SharedSummary: c.shared.Summary(snap.Now),
+	}
+	if err := c.store.CommitPoll(ctx, commit); err != nil {
 		return fmt.Errorf("store poll: %w", err)
 	}
+	c.shared.Saved()
 	c.request, c.aligned = read.Next, read.Next
 
 	now := domain.MinuteOf(snap.Now)
@@ -182,8 +211,10 @@ func (c *Collector) Poll(ctx context.Context) error {
 	return nil
 }
 
-// resume loads the stored cursor once and rewinds it a little, so the
-// attribution table is rebuilt from recent lookups after a restart.
+// resume loads the stored cursor and shared address table once and rewinds
+// the cursor a little, so the per-client attribution table is rebuilt from
+// recent lookups after a restart (re-reading them does not add shared
+// sightings twice).
 func (c *Collector) resume(ctx context.Context) error {
 	if c.started {
 		return nil
@@ -192,6 +223,11 @@ func (c *Collector) resume(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load collector status: %w", err)
 	}
+	shared, err := c.store.SharedAddresses(ctx)
+	if err != nil {
+		return fmt.Errorf("load shared addresses: %w", err)
+	}
+	c.shared.Load(shared)
 	c.aligned = router.Cursor{Inode: st.CursorInode, Offset: st.CursorOffset}
 	c.request = c.aligned
 	if c.request.Inode != 0 {
@@ -199,6 +235,31 @@ func (c *Collector) resume(ctx context.Context) error {
 	}
 	c.started = true
 	return nil
+}
+
+// forgetChangedGroups drops the shared sightings of a group whose strong
+// names changed since the last poll (or that no longer exists): they were
+// learned from names that no longer belong to it.
+func (c *Collector) forgetChangedGroups(groups []domain.Group) {
+	names := make(map[domain.GroupID]string, len(groups))
+	for _, g := range groups {
+		var strong []string
+		for _, d := range g.Domains {
+			if d.Class == domain.ClassStrong {
+				strong = append(strong, d.Suffix)
+			}
+		}
+		slices.Sort(strong)
+		names[g.ID] = strings.Join(strong, " ")
+	}
+	if c.strongNames != nil {
+		for id, before := range c.strongNames {
+			if now, ok := names[id]; !ok || now != before {
+				c.shared.Forget(id)
+			}
+		}
+	}
+	c.strongNames = names
 }
 
 func (c *Collector) recordFailure(ctx context.Context, start time.Time, err error) {

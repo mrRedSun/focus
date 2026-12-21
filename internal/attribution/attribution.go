@@ -25,12 +25,25 @@ const (
 	Ambiguous
 )
 
+// Source says which table a result came from.
+type Source int
+
+const (
+	// SourceClient: the device's own DNS answers (Tracker).
+	SourceClient Source = iota
+	// SourceShared: the shared address table, learned from every client's
+	// answers (SharedTable), used when the device's own answers do not
+	// explain a flow.
+	SourceShared
+)
+
 // Result of a lookup.
 type Result struct {
 	Status Status
 	// Groups is the single group for Strong, or every strong group that
 	// claimed the address for Ambiguous.
 	Groups []domain.GroupID
+	Source Source
 }
 
 type key struct {
@@ -143,16 +156,31 @@ func (t *Tracker) makeRoom(at time.Time) bool {
 // long-lived connection keeps counting after its DNS entry expires. A flow
 // can move from Strong to Ambiguous (a later collision, or a second group)
 // but never back.
+//
+// A result from the device's own answers always wins over one from the
+// shared table: it replaces a shared memo and is never replaced by a shared
+// result. A shared Ambiguous result never classifies an Unknown flow: the
+// device did not resolve the address, so the flow stays Unknown (and its
+// bytes can still wait for a late answer of its own); it can only turn a
+// shared Strong memo ambiguous.
 func Stick(memo, now Result) Result {
+	if memo.Status == Unknown && now.Source == SourceShared && now.Status == Ambiguous {
+		return Result{}
+	}
 	switch {
 	case memo.Status == Unknown:
 		return now
 	case now.Status == Unknown:
 		return memo
+	case memo.Source != now.Source:
+		if memo.Source == SourceClient {
+			return memo
+		}
+		return now
 	case memo.Status == Strong && now.Status == Strong && memo.Groups[0] == now.Groups[0]:
 		return memo
 	}
 	groups := slices.Concat(memo.Groups, now.Groups)
 	slices.Sort(groups)
-	return Result{Status: Ambiguous, Groups: slices.Compact(groups)}
+	return Result{Status: Ambiguous, Groups: slices.Compact(groups), Source: memo.Source}
 }

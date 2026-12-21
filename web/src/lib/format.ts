@@ -22,6 +22,14 @@ export function formatMinutes(min: number): string {
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
 
+/** part as a whole-number percentage of whole: "–" without a whole, "<1%" for a small non-zero part. */
+export function formatShare(part: number, whole: number): string {
+  if (whole <= 0) return "–";
+  const pct = Math.round((part / whole) * 100);
+  if (pct === 0 && part > 0) return "<1%";
+  return `${String(pct)}%`;
+}
+
 const units = ["B", "kB", "MB", "GB", "TB"];
 
 export function formatBytes(bytes: number): string {

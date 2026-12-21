@@ -65,6 +65,8 @@ type historyGroupDTO struct {
 	Bytes           int64          `json:"bytes"`
 	AmbiguousBytes  int64          `json:"ambiguous_bytes"`
 	AmbiguousMin    int            `json:"ambiguous_min"`
+	SharedBytes     int64          `json:"shared_bytes"`
+	SharedActiveMin int            `json:"shared_active_min"`
 	WouldBeBlocks   int            `json:"would_be_blocks"`
 }
 
@@ -94,7 +96,8 @@ func toHistory(h service.History) historyDTO {
 		for _, g := range d.Groups {
 			day.Groups = append(day.Groups, historyGroupDTO{
 				GroupID: g.Group, ChargedMin: g.ChargedMin, ActiveDeviceMin: g.ActiveDeviceMin, ExemptMin: g.ExemptMin,
-				Bytes: g.Bytes, AmbiguousBytes: g.AmbiguousBytes, AmbiguousMin: g.AmbiguousMin, WouldBeBlocks: g.WouldBeBlocks,
+				Bytes: g.Bytes, AmbiguousBytes: g.AmbiguousBytes, AmbiguousMin: g.AmbiguousMin,
+				SharedBytes: g.SharedBytes, SharedActiveMin: g.SharedActiveMin, WouldBeBlocks: g.WouldBeBlocks,
 			})
 		}
 		out.Days = append(out.Days, day)
@@ -103,24 +106,40 @@ func toHistory(h service.History) historyDTO {
 }
 
 type collectorDTO struct {
-	Ready           bool    `json:"ready"`
-	PollIntervalSec int     `json:"poll_interval_sec"`
-	LastPollAt      *string `json:"last_poll_at"`
-	LastSuccessAt   *string `json:"last_success_at"`
-	LastError       string  `json:"last_error"`
-	LastDurationMS  int64   `json:"last_duration_ms"`
-	RouterNow       *string `json:"router_now"`
-	Flows           int     `json:"flows"`
-	NewFlows        int     `json:"new_flows"`
-	QuerylogLines   int     `json:"querylog_lines"`
-	QuerylogBytes   int64   `json:"querylog_bytes"`
-	SkippedBytes    int64   `json:"skipped_bytes"`
-	ParseErrors     int     `json:"parse_errors"`
-	UnresolvedIPs   int     `json:"unresolved_ips"`
-	AttributionSize int     `json:"attribution_size"`
-	PendingFlows    int     `json:"pending_flows"`
-	BackfilledBytes int64   `json:"backfilled_bytes"`
-	PendingDropped  int     `json:"pending_dropped"`
+	Ready           bool           `json:"ready"`
+	PollIntervalSec int            `json:"poll_interval_sec"`
+	LastPollAt      *string        `json:"last_poll_at"`
+	LastSuccessAt   *string        `json:"last_success_at"`
+	LastError       string         `json:"last_error"`
+	LastDurationMS  int64          `json:"last_duration_ms"`
+	RouterNow       *string        `json:"router_now"`
+	Flows           int            `json:"flows"`
+	NewFlows        int            `json:"new_flows"`
+	QuerylogLines   int            `json:"querylog_lines"`
+	QuerylogBytes   int64          `json:"querylog_bytes"`
+	SkippedBytes    int64          `json:"skipped_bytes"`
+	ParseErrors     int            `json:"parse_errors"`
+	UnresolvedIPs   int            `json:"unresolved_ips"`
+	AttributionSize int            `json:"attribution_size"`
+	PendingFlows    int            `json:"pending_flows"`
+	BackfilledBytes int64          `json:"backfilled_bytes"`
+	PendingDropped  int            `json:"pending_dropped"`
+	Shared          sharedTableDTO `json:"shared"`
+}
+
+type sharedGroupDTO struct {
+	GroupID   domain.GroupID `json:"group_id"`
+	Name      string         `json:"name"`
+	Exclusive int            `json:"exclusive"`
+	Ambiguous int            `json:"ambiguous"`
+}
+
+type sharedTableDTO struct {
+	Fallback bool             `json:"fallback"`
+	Size     int              `json:"size"`
+	Dropped  int              `json:"dropped"`
+	Bytes    int64            `json:"bytes"`
+	Groups   []sharedGroupDTO `json:"groups"`
 }
 
 func toCollector(v service.CollectorView) collectorDTO {
@@ -131,5 +150,14 @@ func toCollector(v service.CollectorView) collectorDTO {
 		QuerylogLines: v.QuerylogLines, QuerylogBytes: v.QuerylogBytes, SkippedBytes: v.SkippedBytes,
 		ParseErrors: v.ParseErrors, UnresolvedIPs: v.UnresolvedIPs, AttributionSize: v.AttributionSize,
 		PendingFlows: v.PendingFlows, BackfilledBytes: v.BackfilledBytes, PendingDropped: v.PendingDropped,
+		Shared: toSharedTable(v),
 	}
+}
+
+func toSharedTable(v service.CollectorView) sharedTableDTO {
+	out := sharedTableDTO{Fallback: v.SharedFallback, Size: v.SharedSize, Dropped: v.SharedDropped, Bytes: v.SharedBytes, Groups: []sharedGroupDTO{}}
+	for _, g := range v.SharedGroups {
+		out.Groups = append(out.Groups, sharedGroupDTO{GroupID: g.Group, Name: g.Name, Exclusive: g.Exclusive, Ambiguous: g.Ambiguous})
+	}
+	return out
 }

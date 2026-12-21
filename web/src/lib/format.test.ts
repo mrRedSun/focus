@@ -1,4 +1,4 @@
-import { addDays, formatBytes, formatMinutes, isoDate } from "./format";
+import { addDays, formatBytes, formatMinutes, formatShare, isoDate } from "./format";
 
 describe("format", () => {
   it("formats minutes", () => {
@@ -12,6 +12,14 @@ describe("format", () => {
     expect(formatBytes(999)).toBe("999 B");
     expect(formatBytes(300_000)).toBe("300 kB");
     expect(formatBytes(2_500_000)).toBe("2.5 MB");
+  });
+
+  it("formats a share as a percentage", () => {
+    expect(formatShare(0, 0)).toBe("–");
+    expect(formatShare(0, 500)).toBe("0%");
+    expect(formatShare(1, 1000)).toBe("<1%");
+    expect(formatShare(250, 1000)).toBe("25%");
+    expect(formatShare(1000, 1000)).toBe("100%");
   });
 
   it("formats dates in the given timezone", () => {

@@ -8,6 +8,10 @@ export interface HistoryGroup {
   bytes: number;
   ambiguous_bytes: number;
   ambiguous_min: number;
+  /** Part of bytes attributed through the shared address list. */
+  shared_bytes: number;
+  /** Active device-minutes with bytes from the shared address list. */
+  shared_active_min: number;
   would_be_blocks: number;
 }
 

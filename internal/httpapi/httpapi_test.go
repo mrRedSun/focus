@@ -54,7 +54,7 @@ func newHandler(t *testing.T) (http.Handler, *store.Store) {
 		Devices:   service.NewDevices(s, resolver{}, now),
 		Groups:    service.NewGroups(s, now),
 		Dashboard: service.NewDashboard(s, ledger.New(s, time.UTC), time.UTC, now),
-		Status:    service.NewStatus(s, time.Minute, now),
+		Status:    service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true}, now),
 	}
 	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>ui</html>") })
 	return New(svc, Options{TrustedProxies: trusted, Timezone: "UTC", UI: ui}), s
@@ -186,7 +186,8 @@ func TestClaimFlow(t *testing.T) {
 		t.Fatalf("today = %d %s", w.Code, w.Body)
 	}
 	w, _ = do(t, h, req{method: "GET", path: "/api/history?person=" + jsonNum(pid) + "&from=2026-12-20&to=2026-12-21"})
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"date":"2026-12-21"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"date":"2026-12-21"`) ||
+		!strings.Contains(w.Body.String(), `"shared_bytes":0`) || !strings.Contains(w.Body.String(), `"shared_active_min":0`) {
 		t.Fatalf("history = %d %s", w.Code, w.Body)
 	}
 }
@@ -299,7 +300,12 @@ func TestGroupsRoundTrip(t *testing.T) {
 
 func TestReadiness(t *testing.T) {
 	h, s := newHandler(t)
-	if err := s.CommitPoll(context.Background(), store.PollCommit{Status: domain.CollectorStatus{LastPollAt: t0, LastSuccessAt: t0.Add(-time.Minute)}}); err != nil {
+	groups, _ := s.ListGroups(context.Background())
+	err := s.CommitPoll(context.Background(), store.PollCommit{
+		Status:        domain.CollectorStatus{LastPollAt: t0, LastSuccessAt: t0.Add(-time.Minute), SharedSize: 12, SharedDropped: 1, SharedBytes: 3000},
+		SharedSummary: []domain.SharedGroupCount{{Group: groups[0].ID, Exclusive: 9, Ambiguous: 3}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if w, _ := do(t, h, req{method: "GET", path: "/readyz"}); w.Code != 200 {
@@ -308,5 +314,11 @@ func TestReadiness(t *testing.T) {
 	w, body := do(t, h, req{method: "GET", path: "/api/collector"})
 	if w.Code != 200 || body["ready"] != true || body["poll_interval_sec"] != 60.0 {
 		t.Fatalf("collector = %d %v", w.Code, body)
+	}
+	shared := body["shared"].(map[string]any)
+	g0 := shared["groups"].([]any)[0].(map[string]any)
+	if shared["fallback"] != true || shared["size"] != 12.0 || shared["dropped"] != 1.0 || shared["bytes"] != 3000.0 ||
+		g0["name"] != groups[0].Name || g0["exclusive"] != 9.0 || g0["ambiguous"] != 3.0 {
+		t.Fatalf("shared = %v", shared)
 	}
 }

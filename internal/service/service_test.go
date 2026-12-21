@@ -206,7 +206,7 @@ func TestStatusReadiness(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	now := t0
-	st := NewStatus(s, time.Minute, func() time.Time { return now })
+	st := NewStatus(s, StatusSettings{PollInterval: time.Minute}, func() time.Time { return now })
 	if err := st.Ready(ctx); err == nil {
 		t.Fatal("ready before any poll")
 	}
@@ -222,8 +222,12 @@ func TestStatusReadiness(t *testing.T) {
 		t.Fatal("ready with a stale poll")
 	}
 	v, err := st.Collector(ctx)
-	if err != nil || v.Ready || v.PollInterval != time.Minute {
+	if err != nil || v.Ready || v.PollInterval != time.Minute || v.SharedFallback {
 		t.Fatalf("view = %+v %v", v, err)
+	}
+	// Every group is listed, with zero counts before the table knows it.
+	if len(v.SharedGroups) != 2 || v.SharedGroups[0].Name != "Reddit" || v.SharedGroups[0].Exclusive != 0 {
+		t.Fatalf("shared groups = %+v", v.SharedGroups)
 	}
 }
 
@@ -243,8 +247,13 @@ func TestTodayAndHistory(t *testing.T) {
 	var usage []domain.UsageDelta
 	// 35 active minutes ending at 19:29 local, and 5 minutes yesterday
 	// evening local time (22:55-22:59 UTC on the 20th = 23:55 local).
+	// The first 10 came through the shared address table.
 	for i := 0; i < 35; i++ {
-		usage = append(usage, domain.UsageDelta{Device: phoneKey, Group: reddit.ID, Minute: m - 35 + domain.Minute(i), Bytes: 400_000})
+		u := domain.UsageDelta{Device: phoneKey, Group: reddit.ID, Minute: m - 35 + domain.Minute(i), Bytes: 400_000}
+		if i < 10 {
+			u.SharedBytes = 400_000
+		}
+		usage = append(usage, u)
 	}
 	yesterday := domain.MinuteOf(time.Date(2026, 12, 20, 22, 55, 0, 0, time.UTC))
 	for i := 0; i < 5; i++ {
@@ -285,10 +294,11 @@ func TestTodayAndHistory(t *testing.T) {
 	if len(h.Days) != 2 || h.Days[0].Date != "2026-12-21" || h.Days[1].Date != "2026-12-20" {
 		t.Fatalf("days = %+v", h.Days)
 	}
-	if d := h.Days[0].Groups[0]; d.ChargedMin != 35 || d.ActiveDeviceMin != 35 || d.WouldBeBlocks != 1 {
+	if d := h.Days[0].Groups[0]; d.ChargedMin != 35 || d.ActiveDeviceMin != 35 || d.WouldBeBlocks != 1 ||
+		d.Bytes != 35*400_000 || d.SharedBytes != 10*400_000 || d.SharedActiveMin != 10 {
 		t.Fatalf("today's history = %+v", d)
 	}
-	if d := h.Days[1].Groups[0]; d.ChargedMin != 5 || d.AmbiguousMin != 5 || d.WouldBeBlocks != 0 {
+	if d := h.Days[1].Groups[0]; d.ChargedMin != 5 || d.AmbiguousMin != 5 || d.WouldBeBlocks != 0 || d.SharedBytes != 0 || d.SharedActiveMin != 0 {
 		t.Fatalf("yesterday's history = %+v", d)
 	}
 
