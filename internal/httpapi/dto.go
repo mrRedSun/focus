@@ -101,6 +101,7 @@ type meDTO struct {
 	User     string     `json:"user"`
 	ClientIP string     `json:"client_ip"`
 	Timezone string     `json:"timezone"`
+	Pending  bool       `json:"pending"`
 	Resolved bool       `json:"resolved"`
 	Kind     string     `json:"kind,omitempty"`
 	Ident    string     `json:"ident,omitempty"`
@@ -109,7 +110,7 @@ type meDTO struct {
 }
 
 func toMe(m service.Me, tz string) meDTO {
-	dto := meDTO{User: m.User, Timezone: tz, Resolved: m.Resolved, Hostname: m.Hostname}
+	dto := meDTO{User: m.User, Timezone: tz, Pending: m.Pending, Resolved: m.Resolved, Hostname: m.Hostname}
 	if m.ClientIP.IsValid() {
 		dto.ClientIP = m.ClientIP.String()
 	}

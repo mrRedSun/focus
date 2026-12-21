@@ -92,6 +92,9 @@ func (d *Devices) Update(ctx context.Context, id domain.DeviceID, label string, 
 type Me struct {
 	User     string
 	ClientIP netip.Addr
+	// Pending is true before the first router snapshot, when no address
+	// can be resolved yet.
+	Pending bool
 	// Resolved is false when the router does not know the address.
 	Resolved bool
 	Key      domain.DeviceKey
@@ -108,7 +111,8 @@ func (d *Devices) WhoAmI(ctx context.Context, user string, ip netip.Addr) (Me, e
 	}
 	key, host, ok, err := d.resolver.ResolveDevice(ip)
 	if errors.Is(err, collector.ErrNoSnapshot) {
-		return me, fmt.Errorf("the router has not been read yet: %w", domain.ErrUnavailable)
+		me.Pending = true
+		return me, nil
 	}
 	if err != nil || !ok {
 		return me, err
@@ -136,6 +140,9 @@ func (d *Devices) Claim(ctx context.Context, user string, ip netip.Addr, person 
 	me, err := d.WhoAmI(ctx, user, ip)
 	if err != nil {
 		return domain.Device{}, err
+	}
+	if me.Pending {
+		return domain.Device{}, fmt.Errorf("the router has not been read yet: %w", domain.ErrUnavailable)
 	}
 	if !me.Resolved {
 		return domain.Device{}, domain.Problems{"client": "this address is not in the router's leases or ARP table"}.Err()

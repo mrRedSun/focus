@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import type { Me } from "@/features/me/api";
 import { useMe } from "@/features/me/queries";
 import { usePeople } from "@/features/people/queries";
 import { applyFieldErrors } from "@/lib/api/apply-field-errors";
@@ -12,6 +13,15 @@ import { useClaimDevice } from "../queries";
 import { claimSchema, type ClaimForm } from "../schemas";
 import { deviceName } from "../types";
 import { PersonPicker } from "./PersonPicker";
+
+function describe(m: Me | undefined, error: Error | null): string {
+  if (error) return error.message;
+  if (!m) return "Looking up this device…";
+  if (m.resolved) return `${m.kind === "wireguard" ? "WireGuard peer" : "MAC"} ${m.ident ?? ""} at ${m.client_ip}`;
+  if (!m.client_ip) return "The proxy did not send a client address.";
+  if (m.pending) return "The router has not been read yet; try again in a minute.";
+  return `${m.client_ip} is not in the router's leases or ARP table.`;
+}
 
 export function ThisDeviceCard() {
   const me = useMe();
@@ -36,13 +46,7 @@ export function ThisDeviceCard() {
     <Card>
       <CardHeader>
         <CardTitle>This device</CardTitle>
-        <CardDescription>
-          {m?.resolved
-            ? `${m.kind === "wireguard" ? "WireGuard peer" : "MAC"} ${m.ident ?? ""} at ${m.client_ip}`
-            : m?.client_ip
-              ? `${m.client_ip} is not in the router's leases or ARP table.`
-              : "The proxy did not send a client address."}
-        </CardDescription>
+        <CardDescription>{describe(m, me.error)}</CardDescription>
       </CardHeader>
       {m?.resolved && (
         <CardContent>

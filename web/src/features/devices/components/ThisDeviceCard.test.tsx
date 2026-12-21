@@ -15,7 +15,7 @@ describe("ThisDeviceCard", () => {
 
   it("explains when the address is unknown to the router", async () => {
     mockApi({
-      "GET /api/me": { user: "alex", client_ip: "10.20.0.99", timezone: "UTC", resolved: false, device: null },
+      "GET /api/me": { user: "alex", client_ip: "10.20.0.99", timezone: "UTC", pending: false, resolved: false, device: null },
       "GET /api/people": [],
     });
     renderWithProviders(<ThisDeviceCard />);
@@ -23,10 +23,19 @@ describe("ThisDeviceCard", () => {
     expect(screen.queryByRole("button", { name: "This is my device" })).not.toBeInTheDocument();
   });
 
+  it("says when the router has not been read yet", async () => {
+    mockApi({
+      "GET /api/me": { user: "alex", client_ip: "10.20.0.20", timezone: "UTC", pending: true, resolved: false, device: null },
+      "GET /api/people": [],
+    });
+    renderWithProviders(<ThisDeviceCard />);
+    expect(await screen.findByText(/has not been read yet/)).toBeInTheDocument();
+  });
+
   it("claims the device for the chosen person", async () => {
     const calls = mockApi({
       "GET /api/me": {
-        user: "alex", client_ip: "10.20.0.20", timezone: "UTC", resolved: true, kind: "wifi",
+        user: "alex", client_ip: "10.20.0.20", timezone: "UTC", pending: false, resolved: true, kind: "wifi",
         ident: "02:00:00:00:00:01", hostname: "phone", device: { ...device, person_id: 1 },
       },
       "GET /api/people": [{ id: 1, name: "Alex" }],
@@ -44,7 +53,7 @@ describe("ThisDeviceCard", () => {
   it("requires a person before claiming", async () => {
     const calls = mockApi({
       "GET /api/me": {
-        user: "alex", client_ip: "10.20.0.20", timezone: "UTC", resolved: true, kind: "wifi",
+        user: "alex", client_ip: "10.20.0.20", timezone: "UTC", pending: false, resolved: true, kind: "wifi",
         ident: "02:00:00:00:00:01", hostname: "phone", device: null,
       },
       "GET /api/people": [{ id: 1, name: "Alex" }],

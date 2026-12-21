@@ -5,6 +5,8 @@ export interface Me {
   user: string;
   client_ip: string;
   timezone: string;
+  /** True before the server has read the router for the first time. */
+  pending: boolean;
   resolved: boolean;
   kind?: "wifi" | "wireguard";
   ident?: string;

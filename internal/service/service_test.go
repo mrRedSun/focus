@@ -79,8 +79,11 @@ func TestClaimThisDevice(t *testing.T) {
 		t.Fatalf("no client address: %+v %v", me, err)
 	}
 	waiting := NewDevices(s, fakeResolver{err: collector.ErrNoSnapshot}, clock)
+	if me, err := waiting.WhoAmI(ctx, "alex", phoneIP); err != nil || !me.Pending || me.Resolved {
+		t.Fatalf("who am I before the first snapshot: %+v %v", me, err)
+	}
 	if _, err := waiting.Claim(ctx, "alex", phoneIP, alex.ID, ""); !errors.Is(err, domain.ErrUnavailable) {
-		t.Fatalf("before the first snapshot: %v", err)
+		t.Fatalf("claim before the first snapshot: %v", err)
 	}
 }
 
