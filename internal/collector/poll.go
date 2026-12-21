@@ -88,7 +88,12 @@ func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker) {
 
 // ingestFlows charges download deltas to the group of the address each
 // flow targets, spread over the minutes since the previous poll.
-func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tracker, attr *attribution.Tracker) flows.Update {
+//
+// A flow keeps its first classification for its lifetime (see
+// attribution.Stick), so bytes of a connection that outlives its DNS entry
+// still count. The classification is stored as the flow's label in the
+// flow tracker and disappears with the flow.
+func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tracker[attribution.Result], attr *attribution.Tracker) flows.Update[attribution.Result] {
 	current := make([]netdata.Flow, 0, len(all))
 	for _, f := range all {
 		if netdata.InNets(p.settings.ClientNets, f.Key.Src) {
@@ -98,7 +103,10 @@ func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tra
 	u := ft.Update(current, now)
 	ambiguous := map[bucket]map[netip.Addr]bool{}
 	for _, d := range u.Deltas {
-		res := attr.Lookup(d.Key.Src, d.Key.Dst, now)
+		res := attribution.Stick(d.Label, attr.Lookup(d.Key.Src, d.Key.Dst, now))
+		if res.Status != attribution.Unknown {
+			ft.SetLabel(d.Key, res)
+		}
 		switch res.Status {
 		case attribution.Strong:
 			for _, share := range flows.Spread(d.Bytes, u.Since, now) {

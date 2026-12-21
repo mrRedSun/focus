@@ -10,19 +10,22 @@ import (
 )
 
 // Delta is the reply-direction bytes a flow downloaded since the last poll.
-type Delta struct {
+type Delta[L any] struct {
 	Key   netdata.FlowKey
 	Bytes uint64
 	// New is true when the flow was not seen at the last poll (or its
 	// counter went backwards, meaning the tuple was reused).
 	New bool
+	// Label is what the caller stored for this flow with SetLabel; the
+	// zero value for a new flow.
+	Label L
 }
 
 // Update is the result of one poll.
-type Update struct {
+type Update[L any] struct {
 	// Since is the previous poll time; deltas cover (Since, now].
 	Since    time.Time
-	Deltas   []Delta
+	Deltas   []Delta[L]
 	Flows    int
 	NewFlows int
 	// Baseline is true when no deltas could be computed: the first poll,
@@ -30,36 +33,50 @@ type Update struct {
 	Baseline bool
 }
 
-// Tracker remembers each flow's last counter. It is not safe for
-// concurrent use; the collector owns it.
-type Tracker struct {
+// flowState is what the tracker keeps per live flow.
+type flowState[L any] struct {
+	bytes uint64
+	label L
+}
+
+// Tracker remembers each flow's last counter and a caller-defined label
+// (the collector keeps the flow's attribution there). State exists only for
+// flows in the latest snapshot, so it is bounded by the conntrack table and
+// a flow's label is dropped when the flow disappears or its tuple is
+// reused. It is not safe for concurrent use; the collector owns it.
+type Tracker[L any] struct {
 	maxGap   time.Duration
-	prev     map[netdata.FlowKey]uint64
+	prev     map[netdata.FlowKey]flowState[L]
 	lastPoll time.Time
 }
 
 // New returns a tracker that starts a fresh baseline when polls are more
 // than maxGap apart, instead of charging a long gap's bytes at once.
-func New(maxGap time.Duration) *Tracker {
-	return &Tracker{maxGap: maxGap, prev: map[netdata.FlowKey]uint64{}}
+func New[L any](maxGap time.Duration) *Tracker[L] {
+	return &Tracker[L]{maxGap: maxGap, prev: map[netdata.FlowKey]flowState[L]{}}
 }
 
 // Update records the current flows and returns the deltas since the last
 // poll. Flows that ended between two polls are not seen (a known gap).
-func (t *Tracker) Update(current []netdata.Flow, now time.Time) Update {
-	u := Update{Since: t.lastPoll, Flows: len(current)}
+func (t *Tracker[L]) Update(current []netdata.Flow, now time.Time) Update[L] {
+	u := Update[L]{Since: t.lastPoll, Flows: len(current)}
 	gap := now.Sub(t.lastPoll)
 	u.Baseline = t.lastPoll.IsZero() || gap <= 0 || gap > t.maxGap
-	next := make(map[netdata.FlowKey]uint64, len(current))
+	next := make(map[netdata.FlowKey]flowState[L], len(current))
 	for _, f := range current {
-		next[f.Key] = f.ReplyBytes
+		prev, seen := t.prev[f.Key]
+		continuing := seen && f.ReplyBytes >= prev.bytes
+		st := flowState[L]{bytes: f.ReplyBytes}
+		if continuing {
+			st.label = prev.label
+		}
+		next[f.Key] = st
 		if u.Baseline {
 			continue
 		}
-		prev, seen := t.prev[f.Key]
-		d := Delta{Key: f.Key, Bytes: f.ReplyBytes - prev}
-		if !seen || f.ReplyBytes < prev {
-			d = Delta{Key: f.Key, Bytes: f.ReplyBytes, New: true}
+		d := Delta[L]{Key: f.Key, Bytes: f.ReplyBytes - prev.bytes, Label: st.label}
+		if !continuing {
+			d = Delta[L]{Key: f.Key, Bytes: f.ReplyBytes, New: true}
 			u.NewFlows++
 		}
 		if d.Bytes > 0 {
@@ -70,6 +87,18 @@ func (t *Tracker) Update(current []netdata.Flow, now time.Time) Update {
 	t.lastPoll = now
 	return u
 }
+
+// SetLabel stores a label for a flow of the latest snapshot; unknown keys
+// are ignored.
+func (t *Tracker[L]) SetLabel(key netdata.FlowKey, label L) {
+	if st, ok := t.prev[key]; ok {
+		st.label = label
+		t.prev[key] = st
+	}
+}
+
+// Len is the number of tracked flows.
+func (t *Tracker[L]) Len() int { return len(t.prev) }
 
 // MinuteBytes is a share of a delta that falls into one minute.
 type MinuteBytes struct {

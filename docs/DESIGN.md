@@ -292,6 +292,15 @@ Choices the design left open, taken while building shadow mode.
   front-end name or an exempt-marker name — or strong sightings for two
   groups make the address ambiguous. Ambiguous bytes are stored per minute
   but never count.
+- **Attribution sticks to the flow.** A flow takes the first lookup result
+  that is not unknown and keeps it (group, strong or ambiguous) until it
+  leaves conntrack, so an hour-long video or a kept-open app connection
+  counts after its DNS entry's hold expires. A later lookup can only turn a
+  strong flow ambiguous (a collision or a second group), never back. A flow
+  first seen while unknown is classified once a new answer attributes it and
+  counts from then on. The classification is stored with the flow tracker's
+  per-flow state, so it is bounded by the conntrack table and dropped when
+  the flow disappears or its tuple is reused (counter going backwards).
 - **Bytes over time.** A flow's delta is spread over the minutes between the
   two polls in proportion to their overlap, so a 120 s poll fills both
   minutes. Polls more than three intervals apart start a new baseline

@@ -66,7 +66,7 @@ type Collector struct {
 	now      func() time.Time
 
 	attr  *attribution.Tracker
-	flows *flows.Tracker
+	flows *flows.Tracker[attribution.Result]
 
 	started   bool
 	request   router.Cursor
@@ -84,7 +84,7 @@ func New(link router.Link, s Store, ledger Recomputer, settings Settings, log *s
 		attr: attribution.New(settings.AddressHold, maxAttribution),
 		// Deltas older than three intervals are dropped rather than charged
 		// in one burst.
-		flows: flows.New(3 * settings.PollInterval),
+		flows: flows.New[attribution.Result](3 * settings.PollInterval),
 	}
 }
 

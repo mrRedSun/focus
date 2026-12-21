@@ -172,3 +172,33 @@ func TestTableIsBounded(t *testing.T) {
 		t.Fatalf("after expiry: len %d dropped %d", tr.Len(), tr.Dropped())
 	}
 }
+
+func TestStick(t *testing.T) {
+	unknown := Result{}
+	reddit := Result{Status: Strong, Groups: []domain.GroupID{1}}
+	youtube := Result{Status: Strong, Groups: []domain.GroupID{2}}
+	ambReddit := Result{Status: Ambiguous, Groups: []domain.GroupID{1}}
+	tests := []struct {
+		name      string
+		memo, now Result
+		want      Result
+	}{
+		{"nothing known yet", unknown, unknown, unknown},
+		{"first classification", unknown, reddit, reddit},
+		{"first result ambiguous", unknown, ambReddit, ambReddit},
+		{"expired entry keeps the flow strong", reddit, unknown, reddit},
+		{"same group again", reddit, reddit, reddit},
+		{"later collision wins", reddit, ambReddit, ambReddit},
+		{"a second group makes it ambiguous", reddit, youtube, Result{Status: Ambiguous, Groups: []domain.GroupID{1, 2}}},
+		{"ambiguous never turns strong", ambReddit, reddit, ambReddit},
+		{"ambiguous stays after expiry", ambReddit, unknown, ambReddit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Stick(tt.memo, tt.now)
+			if got.Status != tt.want.Status || !slices.Equal(got.Groups, tt.want.Groups) {
+				t.Fatalf("Stick = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

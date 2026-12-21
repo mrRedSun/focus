@@ -137,3 +137,22 @@ func (t *Tracker) makeRoom(at time.Time) bool {
 	t.Prune(at)
 	return len(t.entries) < t.maxEntries
 }
+
+// Stick merges a flow's remembered classification with a fresh lookup.
+// The first result that is not Unknown sticks for the flow's lifetime, so a
+// long-lived connection keeps counting after its DNS entry expires. A flow
+// can move from Strong to Ambiguous (a later collision, or a second group)
+// but never back.
+func Stick(memo, now Result) Result {
+	switch {
+	case memo.Status == Unknown:
+		return now
+	case now.Status == Unknown:
+		return memo
+	case memo.Status == Strong && now.Status == Strong && memo.Groups[0] == now.Groups[0]:
+		return memo
+	}
+	groups := slices.Concat(memo.Groups, now.Groups)
+	slices.Sort(groups)
+	return Result{Status: Ambiguous, Groups: slices.Compact(groups)}
+}
