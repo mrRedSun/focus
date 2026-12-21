@@ -206,7 +206,7 @@ func TestGroupsServiceValidates(t *testing.T) {
 	g.Quota.LimitMin = 45
 	g.Domains = append(g.Domains, domain.DomainRule{Suffix: " Old.Reddit.com ", Class: domain.ClassStrong})
 	got, err := gs.Update(ctx, g.ID, g)
-	if err != nil || got.Quota.LimitMin != 45 || len(got.Domains) != 6 {
+	if err != nil || got.Quota.LimitMin != 45 || len(got.Domains) != len(catalogue.Seed()[0].Domains)+1 {
 		t.Fatalf("update = %+v %v", got, err)
 	}
 	created, err := gs.Create(ctx, domain.Group{

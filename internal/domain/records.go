@@ -110,13 +110,48 @@ type CollectorStatus struct {
 type SharedAddress struct {
 	Addr netip.Addr
 	// OtherSeen is the last time the address answered a name outside the
-	// catalogue or an exempt-marker name.
+	// catalogue or an exempt-marker name, for answers whose cause is not in
+	// Causes (older than the causes kept, stored before causes were
+	// recorded, or of an address without group sightings).
 	OtherSeen time.Time
-	// SharedSeen is the last time it answered a shared-class name of any
-	// group.
+	// SharedSeen is the same for shared-class names of any group.
 	SharedSeen time.Time
 	// Groups are the strong-class sightings per group, by group.
 	Groups []SharedSighting
+	// Causes are the most recent distinct causes of the address's other and
+	// shared sightings. The address's last other (shared) sighting is the
+	// latest of OtherSeen (SharedSeen) and its causes of that kind.
+	Causes []CollisionCause
+}
+
+// CollisionKind says which kind of sighting made an address ambiguous.
+type CollisionKind string
+
+const (
+	// CollisionOther: a name outside the catalogue or an exempt-marker name.
+	CollisionOther CollisionKind = "other"
+	// CollisionShared: a shared-class name of any group.
+	CollisionShared CollisionKind = "shared"
+)
+
+// CollisionCause is the registrable domain (eTLD+1) of a looked-up name
+// that made an address ambiguous, and when the address last answered it.
+type CollisionCause struct {
+	Domain   string
+	Kind     CollisionKind
+	LastSeen time.Time
+}
+
+// GroupCollision is one cause that makes some of a group's addresses
+// ambiguous in the shared address table: how many of them it collides with
+// and when it was last seen. An empty Domain stands for sightings whose
+// cause was not recorded.
+type GroupCollision struct {
+	Group     GroupID
+	Domain    string
+	Kind      CollisionKind
+	Addresses int
+	LastSeen  time.Time
 }
 
 // SharedSighting is how often and when an address answered a group's

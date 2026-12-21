@@ -340,6 +340,10 @@ func TestReadiness(t *testing.T) {
 	err := s.CommitPoll(context.Background(), store.PollCommit{
 		Status:        domain.CollectorStatus{LastPollAt: t0, LastSuccessAt: t0.Add(-time.Minute), SharedSize: 12, SharedDropped: 1, SharedBytes: 3000},
 		SharedSummary: []domain.SharedGroupCount{{Group: groups[0].ID, Exclusive: 9, Ambiguous: 3}},
+		Collisions: []domain.GroupCollision{
+			{Group: groups[0].ID, Domain: "devvit.net", Kind: domain.CollisionOther, Addresses: 3, LastSeen: t0},
+			{Group: groups[0].ID, Domain: "", Kind: domain.CollisionShared, Addresses: 1, LastSeen: t0.Add(-time.Hour)},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -356,5 +360,20 @@ func TestReadiness(t *testing.T) {
 	if shared["fallback"] != true || shared["size"] != 12.0 || shared["dropped"] != 1.0 || shared["bytes"] != 3000.0 ||
 		g0["name"] != groups[0].Name || g0["exclusive"] != 9.0 || g0["ambiguous"] != 3.0 {
 		t.Fatalf("shared = %v", shared)
+	}
+	// Every group is listed; causes most addresses first.
+	collisions := body["collisions"].([]any)
+	if len(collisions) != len(groups) {
+		t.Fatalf("collisions = %v", collisions)
+	}
+	c0 := collisions[0].(map[string]any)
+	causes := c0["causes"].([]any)
+	first := causes[0].(map[string]any)
+	if c0["name"] != groups[0].Name || len(causes) != 2 || first["domain"] != "devvit.net" || first["kind"] != "other" ||
+		first["addresses"] != 3.0 || first["last_seen"] != t0.UTC().Format(time.RFC3339) || causes[1].(map[string]any)["domain"] != "" {
+		t.Fatalf("collisions[0] = %v", c0)
+	}
+	if other := collisions[1].(map[string]any)["causes"].([]any); len(other) != 0 {
+		t.Fatalf("collisions[1] = %v", collisions[1])
 	}
 }

@@ -3,6 +3,7 @@ package attribution
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mrRedSun/focus/internal/catalogue"
@@ -23,12 +24,66 @@ type SharedSettings struct {
 
 type sharedEntry struct {
 	groups map[domain.GroupID]*domain.SharedSighting
-	other  time.Time // last outside-catalogue or exempt-marker sighting
-	shared time.Time // last shared-class sighting
+	// other and shared are the last outside-catalogue (or exempt-marker) and
+	// shared-class sightings whose cause is not in causes: evicted, stored
+	// before causes were recorded, or loaded for an address without group
+	// sightings (see Changes).
+	other  time.Time
+	shared time.Time
+	// causes are the latest distinct causes of other and shared sightings,
+	// with their last-seen time.
+	causes causeList
 }
 
 func (e *sharedEntry) empty() bool {
-	return len(e.groups) == 0 && e.other.IsZero() && e.shared.IsZero()
+	return len(e.groups) == 0 && e.other.IsZero() && e.shared.IsZero() && len(e.causes) == 0
+}
+
+// otherSeen and sharedSeen are the last sightings of each kind, with or
+// without a cause.
+func (e *sharedEntry) otherSeen() time.Time {
+	return maxTime(e.other, e.causes.latest(domain.CollisionOther))
+}
+
+func (e *sharedEntry) sharedSeen() time.Time {
+	return maxTime(e.shared, e.causes.latest(domain.CollisionShared))
+}
+
+// addCause records an other or shared sighting with its cause.
+func (e *sharedEntry) addCause(d string, kind domain.CollisionKind, at time.Time) {
+	if d == "" {
+		e.fold(kind, at)
+		return
+	}
+	if old, evicted := e.causes.add(d, kind, at); evicted {
+		e.fold(old.kind, old.at)
+	}
+}
+
+// fold records a sighting without a cause.
+func (e *sharedEntry) fold(kind domain.CollisionKind, at time.Time) {
+	if kind == domain.CollisionShared {
+		e.shared = maxTime(e.shared, at)
+	} else {
+		e.other = maxTime(e.other, at)
+	}
+}
+
+// sight records a strong sighting for g at at (truncated to the second).
+func (e *sharedEntry) sight(g domain.GroupID, at time.Time) {
+	if e.groups == nil {
+		e.groups = map[domain.GroupID]*domain.SharedSighting{}
+	}
+	s, ok := e.groups[g]
+	switch {
+	case !ok:
+		e.groups[g] = &domain.SharedSighting{Group: g, FirstSeen: at, LastSeen: at, Sightings: 1}
+	case at.After(s.LastSeen):
+		s.LastSeen = at
+		s.Sightings++
+	case at.Before(s.FirstSeen):
+		s.FirstSeen = at
+	}
 }
 
 // SharedTable is the long-lived address table shared by all clients: for
@@ -71,6 +126,9 @@ func (t *SharedTable) Load(rows []domain.SharedAddress) {
 			continue
 		}
 		e := &sharedEntry{other: r.OtherSeen, shared: r.SharedSeen}
+		for _, c := range r.Causes {
+			e.addCause(c.Domain, c.Kind, c.LastSeen)
+		}
 		for _, g := range r.Groups {
 			if e.groups == nil {
 				e.groups = map[domain.GroupID]*domain.SharedSighting{}
@@ -83,12 +141,14 @@ func (t *SharedTable) Load(rows []domain.SharedAddress) {
 }
 
 // Observe records the addresses of one answer. match is nil when no name on
-// the chain is in the catalogue. Only strong matches add group sightings.
+// the chain is in the catalogue. Only strong matches add group sightings;
+// other and shared sightings keep cause (the registrable domain of the
+// question name) so a later catalogue change can heal them (see Heal).
 //
 // Times are kept to the second, and a strong sighting adds to the count
 // only when it is newer than the group's last sighting, so re-reading query
 // log lines (after a restart or a failed poll) does not count them twice.
-func (t *SharedTable) Observe(at time.Time, match *catalogue.Match, addrs []querylog.Address) {
+func (t *SharedTable) Observe(at time.Time, match *catalogue.Match, cause string, addrs []querylog.Address) {
 	at = at.Truncate(time.Second)
 	for _, a := range addrs {
 		e, ok := t.entries[a.IP]
@@ -100,25 +160,10 @@ func (t *SharedTable) Observe(at time.Time, match *catalogue.Match, addrs []quer
 			e = &sharedEntry{}
 			t.entries[a.IP] = e
 		}
-		switch {
-		case match != nil && match.Class == domain.ClassStrong:
-			if e.groups == nil {
-				e.groups = map[domain.GroupID]*domain.SharedSighting{}
-			}
-			s, ok := e.groups[match.Group]
-			switch {
-			case !ok:
-				e.groups[match.Group] = &domain.SharedSighting{Group: match.Group, FirstSeen: at, LastSeen: at, Sightings: 1}
-			case at.After(s.LastSeen):
-				s.LastSeen = at
-				s.Sightings++
-			case at.Before(s.FirstSeen):
-				s.FirstSeen = at
-			}
-		case match != nil && match.Class == domain.ClassShared:
-			e.shared = maxTime(e.shared, at)
-		default:
-			e.other = maxTime(e.other, at)
+		if match != nil && match.Class == domain.ClassStrong {
+			e.sight(match.Group, at)
+		} else {
+			e.addCause(cause, causeOf(match), at)
 		}
 		t.dirty[a.IP] = true
 	}
@@ -143,7 +188,7 @@ func (t *SharedTable) Lookup(addr netip.Addr, at time.Time) Result {
 		return Result{}
 	}
 	slices.Sort(groups)
-	if len(groups) > 1 || !enough || e.other.After(cutoff) || e.shared.After(cutoff) {
+	if len(groups) > 1 || !enough || e.otherSeen().After(cutoff) || e.sharedSeen().After(cutoff) {
 		return Result{Status: Ambiguous, Groups: groups, Source: SourceShared}
 	}
 	return Result{Status: Strong, Groups: groups, Source: SourceShared}
@@ -167,6 +212,9 @@ func (t *SharedTable) Prune(at time.Time) {
 		if !e.shared.IsZero() && !e.shared.After(cutoff) {
 			e.shared, changed = time.Time{}, true
 		}
+		if e.causes.prune(cutoff) {
+			changed = true
+		}
 		if e.empty() {
 			delete(t.entries, addr)
 		}
@@ -189,6 +237,98 @@ func (t *SharedTable) Forget(group domain.GroupID) {
 		}
 		t.dirty[addr] = true
 	}
+}
+
+// Heal applies a catalogue change to the table: an other or shared sighting
+// whose cause the catalogue now covers as a strong name of group G becomes a
+// G sighting at the same time, as if it had been answered after the change.
+// So adding a missing domain to its group makes the address usable again at
+// once instead of after the retention. Sightings without a kept cause (rows
+// stored before causes were recorded, evicted causes) stay as they are. It
+// returns how many causes were healed.
+func (t *SharedTable) Heal(cat *catalogue.Catalogue) int {
+	h := newHealer(cat)
+	n := 0
+	for addr, e := range t.entries {
+		healed := h.heal(&e.causes, e.sight)
+		if healed > 0 {
+			n += healed
+			t.dirty[addr] = true
+		}
+	}
+	return n
+}
+
+// Collisions lists, per group, the causes that make the group's addresses
+// ambiguous within Retention before at: for each cause, how many addresses
+// with a recent sighting for the group also answered it, and when it was
+// last seen. Sightings without a kept cause are counted under an empty
+// domain. At most perGroup causes are returned per group, most addresses
+// first; groups are in ID order.
+func (t *SharedTable) Collisions(at time.Time, perGroup int) []domain.GroupCollision {
+	cutoff := at.Add(-t.settings.Retention)
+	type ck struct {
+		group  domain.GroupID
+		domain string
+		kind   domain.CollisionKind
+	}
+	agg := map[ck]*domain.GroupCollision{}
+	add := func(g domain.GroupID, d string, kind domain.CollisionKind, seen time.Time) {
+		k := ck{g, d, kind}
+		c, ok := agg[k]
+		if !ok {
+			c = &domain.GroupCollision{Group: g, Domain: d, Kind: kind}
+			agg[k] = c
+		}
+		c.Addresses++
+		c.LastSeen = maxTime(c.LastSeen, seen)
+	}
+	for _, e := range t.entries {
+		for g, s := range e.groups {
+			if !s.LastSeen.After(cutoff) {
+				continue
+			}
+			for _, c := range e.causes {
+				if c.at.After(cutoff) {
+					add(g, c.domain.Value(), c.kind, c.at)
+				}
+			}
+			if e.other.After(cutoff) {
+				add(g, "", domain.CollisionOther, e.other)
+			}
+			if e.shared.After(cutoff) {
+				add(g, "", domain.CollisionShared, e.shared)
+			}
+		}
+	}
+	out := make([]domain.GroupCollision, 0, len(agg))
+	for _, c := range agg {
+		out = append(out, *c)
+	}
+	slices.SortFunc(out, func(a, b domain.GroupCollision) int {
+		if a.Group != b.Group {
+			return int(a.Group - b.Group)
+		}
+		if a.Addresses != b.Addresses {
+			return b.Addresses - a.Addresses
+		}
+		if c := b.LastSeen.Compare(a.LastSeen); c != 0 {
+			return c
+		}
+		if a.Domain != b.Domain {
+			return strings.Compare(a.Domain, b.Domain)
+		}
+		return strings.Compare(string(a.Kind), string(b.Kind))
+	})
+	kept := make([]domain.GroupCollision, 0, len(out))
+	per := map[domain.GroupID]int{}
+	for _, c := range out {
+		if per[c.Group] < perGroup {
+			kept = append(kept, c)
+			per[c.Group]++
+		}
+	}
+	return kept
 }
 
 // Summary counts, per group, the addresses with a sighting for the group
@@ -243,6 +383,21 @@ func (t *SharedTable) Changes() domain.SharedChanges {
 			row.Groups = append(row.Groups, *s)
 		}
 		slices.SortFunc(row.Groups, func(x, y domain.SharedSighting) int { return int(x.Group - y.Group) })
+		if len(row.Groups) == 0 {
+			// Names are stored only for addresses in a group's footprint:
+			// for any other address the row keeps just the times, as before.
+			row.OtherSeen, row.SharedSeen = e.otherSeen(), e.sharedSeen()
+		} else {
+			for _, c := range e.causes {
+				row.Causes = append(row.Causes, domain.CollisionCause{Domain: c.domain.Value(), Kind: c.kind, LastSeen: c.at})
+			}
+			slices.SortFunc(row.Causes, func(x, y domain.CollisionCause) int {
+				if x.Domain != y.Domain {
+					return strings.Compare(x.Domain, y.Domain)
+				}
+				return strings.Compare(string(x.Kind), string(y.Kind))
+			})
+		}
 		c.Upserts = append(c.Upserts, row)
 	}
 	return c

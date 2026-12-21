@@ -123,7 +123,8 @@ because connections outlive DNS TTLs.
 domain outside the catalogue within the same window (common on Fastly),
 that address is marked ambiguous for that client and its bytes are not
 counted. Collisions are counted and shown on the dashboard so the
-catalogue can be tuned.
+catalogue can be tuned, with the domain that caused them (see "Collision
+causes" under the phase 1 decisions).
 
 ### 2b. Shared address table (fallback)
 
@@ -136,12 +137,15 @@ blocking (phase 3).
 - **Learned from every client's answers**, including unassigned and ignored
   devices (answers AdGuard filtered are skipped). The table holds only
   address → group facts and **never records which device looked an address
-  up**; for addresses outside the catalogue it keeps only the address and
-  the last time it answered such a name (no name).
+  up**; for addresses without a group sighting it keeps only the address and
+  the last time it answered a name outside the catalogue (no name).
 - Per address and group: first seen, last seen and a sighting count; only
   strong-class names add group sightings. Per address: the last time it
   answered a name outside the catalogue or an exempt-marker name ("other"),
   and the last time it answered a shared-class name of any group.
+- Per address, the registrable domains of the names behind its other and
+  shared sightings (see "Collision causes" below); stored only for
+  addresses with a group sighting.
 - An address is **exclusive** for group G when, within
   `attribution.shared_retention` (default 14 days) of the flow, it has a G
   sighting, at least `attribution.shared_min_sightings` (default 2) G
@@ -433,12 +437,14 @@ Choices the design left open, taken while building shadow mode.
   - *Exempt-marker names count as "other"*, like the per-device collision
     rule: they are not strong, and `music.youtube.com` shares Google's front
     ends.
-  - *Catalogue edits.* When a group's set of strong suffixes changes between
-    two polls, the table forgets that group's sightings (they were learned
-    from names that no longer belong to it) and relearns them. Threshold and
-    quota edits keep the table. An edit followed by a restart before the
-    next poll is not noticed; the outside/shared sightings of the moved name
-    then make the address ambiguous at its next lookup anyway.
+  - *Catalogue edits.* When a group loses a strong suffix between two polls,
+    the table forgets that group's sightings (they may have been learned
+    from names that no longer belong to it) and relearns them. Adding
+    suffixes keeps them (revised with collision causes: forgetting on every
+    change undid the heal). Threshold and quota edits keep the table. A
+    removal followed by a restart before the next poll is not noticed; the
+    outside/shared sightings of the moved name then make the address
+    ambiguous at its next lookup anyway.
   - *Learned even with the fallback off.* `shared_fallback: false` only
     stops flows from using the table (attribution is exactly as before); the
     table is still learned and shown on the Collector page, so it can be
@@ -452,6 +458,59 @@ Choices the design left open, taken while building shadow mode.
   - *Write volume.* Only addresses changed in a poll are written (a few
     hundred at home); pruning and the summary walk the in-memory table once
     per poll each.
+- **Collision causes** (added after a live miss on 2026-12-21: 6 minutes of
+  Reddit counted 0 because `webview.devvit.net`, Reddit's developer
+  platform, answers Reddit's own Fastly addresses and was not in the
+  catalogue; one unknown sibling domain silently disabled the group, per
+  device and for 14 days in the shared table, and nothing showed why).
+  - *Cause.* For every other and shared sighting the cause is the
+    registrable domain (eTLD+1, public suffix list including private
+    entries) of the question name: `webview.devvit.net` → `devvit.net`.
+    Per address (per client and address in the in-memory tracker) the last
+    `attribution.MaxCauses` = 4 distinct causes are kept with their last
+    sighting (expiry in the tracker). An older cause is evicted into a plain
+    "sighting without cause" time, so the collision still holds but can no
+    longer be explained or healed.
+  - *Stored only in a group's footprint.* `shared_address_causes`
+    (migration 0004) holds causes only for addresses with a group sighting;
+    for any other address the row keeps only the folded times, as before
+    (in memory the table keeps causes for every address, so the order of
+    lookups does not matter until a restart). `other_seen` / `shared_seen`
+    now mean the sightings without a cause row. Rows stored before 0004
+    have no causes and keep their times: they are not healed and expire
+    after the retention.
+  - *Heal.* When the catalogue changes (any rule's group, suffix or class),
+    and on the first poll after a start, both tables heal: a cause that the
+    catalogue now covers as a strong name of group G (every name under it
+    gets G strong; not when a more specific suffix below it has another
+    group or class, such as `youtube.com` with `music.youtube.com`) is
+    replaced by a G sighting at the cause's time, as if it had been looked
+    up after the change. A cause healed into another group than the
+    address's makes it ambiguous between the two, as a fresh lookup would.
+    The heal runs in the collector at the next poll (it owns both tables),
+    not in the group edit request, so it is at most one poll interval late.
+  - *Live flows.* After a heal, flows whose sticky classification is
+    ambiguous are judged again at the poll time and take the fresh result
+    unless it is Unknown, so a long QUIC connection counts from the next
+    poll; a flow whose DNS entry has expired stays ambiguous. This is the
+    one exception to "a flow never moves from ambiguous back to strong".
+  - *Visibility.* Every poll writes the top 10 causes per group
+    (`shared_collisions`): domain, kind (outside the catalogue or a shared
+    name), how many of the group's recent addresses it answered, last seen;
+    sightings without a cause are one "not recorded" row. The Collector
+    page shows them with the hint to add the domain to the group if it is
+    the same service. History shows ambiguous data next to ambiguous
+    minutes.
+  - *Seed.* Reddit gained `devvit.net`, `redditblog.com`, `reddithelp.com`
+    and `redditgifts.com`: Reddit names that resolved (checked 2026-12-21)
+    straight to Reddit's four Fastly addresses without a CNAME to
+    `reddit.map.fastly.net`. Reddit names that CNAME there
+    (`i.reddituploads.com`, `www.redditblog.com`) are already covered;
+    `redditmail.com` (AWS), `redditinc.com` (HubSpot) and `redditstatus.com`
+    live elsewhere and do not collide. YouTube's strong addresses
+    (`googlevideo.com`) are not shared with other names, so no YouTube name
+    was added. Migration 0005 adds the Reddit names to an existing group
+    named "Reddit" when no group lists them yet.
 - **Client address from the proxy.** The viewer's address is the trusted
   proxy's `X-Real-Ip`, then the right-most untrusted `X-Forwarded-For`
   entry. Found live: when the proxy trusts a CDN's forwarded headers, the

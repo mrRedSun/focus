@@ -57,9 +57,9 @@ func runLate(t *testing.T, window time.Duration, maxFlows int, steps []lateStep)
 		answer := []querylog.Address{{IP: dst, TTL: 30 * time.Second}}
 		for _, a := range st.answers {
 			if a == "reddit" {
-				attr.Observe(src, queried, reddit, answer)
+				attr.Observe(src, queried, reddit, "", answer)
 			} else {
-				attr.Observe(src, queried, nil, answer)
+				attr.Observe(src, queried, nil, "", answer)
 			}
 		}
 		var current []netdata.Flow

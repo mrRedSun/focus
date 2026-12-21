@@ -23,6 +23,26 @@ export interface CollectorStatus {
   /** Flows not kept because the pending table was full, since the collector started. */
   pending_dropped: number;
   shared: SharedTable;
+  /** Per group (by name), what makes its addresses ambiguous in the shared list. */
+  collisions: CollisionGroup[];
+}
+
+/** A looked-up name that answered some of a group's addresses, so their bytes do not count. */
+export interface Collision {
+  /** Registrable domain of the colliding names; empty for sightings stored without a cause. */
+  domain: string;
+  /** "other": outside the catalogue (or an exempt marker); "shared": a shared-class catalogue name. */
+  kind: "other" | "shared";
+  /** How many of the group's recent addresses it collides with. */
+  addresses: number;
+  last_seen: string | null;
+}
+
+export interface CollisionGroup {
+  group_id: number;
+  name: string;
+  /** Most addresses first, at most 10. */
+  causes: Collision[];
 }
 
 export interface SharedGroup {

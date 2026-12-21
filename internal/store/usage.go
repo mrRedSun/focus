@@ -20,6 +20,8 @@ type PollCommit struct {
 	Shared domain.SharedChanges
 	// SharedSummary replaces the per-group counts of the shared table.
 	SharedSummary []domain.SharedGroupCount
+	// Collisions replaces the per-group collision causes.
+	Collisions []domain.GroupCollision
 }
 
 // CommitPoll upserts devices, adds the usage deltas, writes the shared
@@ -83,6 +85,9 @@ func (s *Store) CommitPoll(ctx context.Context, c PollCommit) error {
 		}
 		if err := writeSharedSummary(ctx, tx, c.SharedSummary); err != nil {
 			return fmt.Errorf("shared address summary: %w", err)
+		}
+		if err := writeCollisions(ctx, tx, c.Collisions); err != nil {
+			return fmt.Errorf("collisions: %w", err)
 		}
 		return writeStatus(ctx, tx, c.Status)
 	})

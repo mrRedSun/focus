@@ -4,6 +4,8 @@ package catalogue
 import (
 	"strings"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/mrRedSun/focus/internal/domain"
 )
 
@@ -59,4 +61,35 @@ func (c *Catalogue) MatchChain(chain []string) (Match, bool) {
 		}
 	}
 	return Match{}, false
+}
+
+// Covers returns the match that every name equal to or under name gets: the
+// match of name itself, provided no more specific suffix below it belongs to
+// another group or class. It reports false when name does not match, or
+// when names under it would be classified differently (for example
+// "youtube.com" while "music.youtube.com" is an exempt marker).
+func (c *Catalogue) Covers(name string) (Match, bool) {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	m, ok := c.Match(name)
+	if !ok {
+		return Match{}, false
+	}
+	for suffix, other := range c.bySuffix {
+		if strings.HasSuffix(suffix, "."+name) && (other.Group != m.Group || other.Class != m.Class) {
+			return Match{}, false
+		}
+	}
+	return m, true
+}
+
+// Registrable returns the registrable domain (eTLD+1, per the public suffix
+// list) of a DNS name, lower-cased: "webview.devvit.net" → "devvit.net". A
+// name without one (a bare public suffix, a single label) is returned as
+// is.
+func Registrable(name string) string {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	if d, err := publicsuffix.EffectiveTLDPlusOne(name); err == nil {
+		return d
+	}
+	return name
 }
