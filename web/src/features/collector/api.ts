@@ -16,6 +16,12 @@ export interface CollectorStatus {
   parse_errors: number;
   unresolved_ips: number;
   attribution_size: number;
+  /** Unattributed flows waiting for a late DNS answer. */
+  pending_flows: number;
+  /** Bytes charged to earlier minutes after a late answer, since the collector started. */
+  backfilled_bytes: number;
+  /** Flows not kept because the pending table was full, since the collector started. */
+  pending_dropped: number;
 }
 
 export const collectorApi = {

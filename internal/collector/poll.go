@@ -32,14 +32,18 @@ type pollState struct {
 	settings    Settings
 	neighbors   netdata.Neighbors
 	buckets     map[bucket]*bucketData
+	ambiguous   map[bucket]map[netip.Addr]bool
 	unresolved  map[netip.Addr]bool
 	parseErrors int
+	// backfilled is the bytes charged this poll from pending flows.
+	backfilled int64
 }
 
 func newPollState(groups []domain.Group, s Settings, n netdata.Neighbors) *pollState {
 	return &pollState{
 		cat: catalogue.New(groups), settings: s, neighbors: n,
-		buckets: map[bucket]*bucketData{}, unresolved: map[netip.Addr]bool{},
+		buckets: map[bucket]*bucketData{}, ambiguous: map[bucket]map[netip.Addr]bool{},
+		unresolved: map[netip.Addr]bool{},
 	}
 }
 
@@ -87,48 +91,87 @@ func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker) {
 }
 
 // ingestFlows charges download deltas to the group of the address each
-// flow targets, spread over the minutes since the previous poll.
+// flow targets, spread over the minutes since the previous poll. Flows to
+// local destinations (the router's DNS, LAN-to-LAN) are dropped before the
+// flow tracker, so they cost nothing and do not count as new flows.
 //
 // A flow keeps its first classification for its lifetime (see
 // attribution.Stick), so bytes of a connection that outlives its DNS entry
 // still count. The classification is stored as the flow's label in the
 // flow tracker and disappears with the flow.
-func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tracker[attribution.Result], attr *attribution.Tracker) flows.Update[attribution.Result] {
+//
+// The bytes of a flow that is still Unknown wait in pending for up to the
+// backfill window. When a late query-log answer attributes the flow (live or
+// already gone from conntrack), they are charged to their original minutes.
+func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tracker[attribution.Result], attr *attribution.Tracker, pending *pendingFlows) flows.Update[attribution.Result] {
 	current := make([]netdata.Flow, 0, len(all))
 	for _, f := range all {
-		if netdata.InNets(p.settings.ClientNets, f.Key.Src) {
+		if netdata.InNets(p.settings.ClientNets, f.Key.Src) && !netdata.InNets(p.settings.LocalNets, f.Key.Dst) {
 			current = append(current, f)
 		}
 	}
 	u := ft.Update(current, now)
-	ambiguous := map[bucket]map[netip.Addr]bool{}
+	pending.expire(now)
+	touched := make(map[netdata.FlowKey]bool, len(u.Deltas))
 	for _, d := range u.Deltas {
-		res := attribution.Stick(d.Label, attr.Lookup(d.Key.Src, d.Key.Dst, now))
-		if res.Status != attribution.Unknown {
-			ft.SetLabel(d.Key, res)
+		touched[d.Key] = true
+		at := now
+		if f, ok := pending.flows[d.Key]; ok {
+			at = f.firstSeen
 		}
-		switch res.Status {
-		case attribution.Strong:
-			for _, share := range flows.Spread(d.Bytes, u.Since, now) {
-				p.at(d.Key.Src, res.Groups[0], share.Minute).bytes += int64(share.Bytes)
-			}
-		case attribution.Ambiguous:
-			for _, g := range res.Groups {
-				for _, share := range flows.Spread(d.Bytes, u.Since, now) {
-					p.at(d.Key.Src, g, share.Minute).ambiguousBytes += int64(share.Bytes)
-					k := bucket{ip: d.Key.Src, group: g, minute: share.Minute}
-					if ambiguous[k] == nil {
-						ambiguous[k] = map[netip.Addr]bool{}
-					}
-					ambiguous[k][d.Key.Dst] = true
-				}
-			}
+		res := attribution.Stick(d.Label, attr.Lookup(d.Key.Src, d.Key.Dst, at))
+		shares := flows.Spread(d.Bytes, u.Since, now)
+		if res.Status == attribution.Unknown {
+			pending.add(d.Key, now, shares)
+			continue
 		}
+		ft.SetLabel(d.Key, res)
+		if f := pending.take(d.Key); f != nil {
+			p.backfilled += p.charge(d.Key, res, f.minutes)
+		}
+		p.charge(d.Key, res, shares)
 	}
-	for k, addrs := range ambiguous {
+	// Flows without new bytes this poll, or gone from conntrack, may have
+	// been attributed by answers that arrived late.
+	for k, f := range pending.flows {
+		if touched[k] {
+			continue
+		}
+		res := attr.Lookup(k.Src, k.Dst, f.firstSeen)
+		if res.Status == attribution.Unknown {
+			continue
+		}
+		ft.SetLabel(k, res) // ignored when the flow is gone
+		pending.take(k)
+		p.backfilled += p.charge(k, res, f.minutes)
+	}
+	for k, addrs := range p.ambiguous {
 		p.at(k.ip, k.group, k.minute).ambiguousAddrs = len(addrs)
 	}
 	return u
+}
+
+// charge adds a flow's bytes per minute to its group(s) and returns the
+// bytes charged.
+func (p *pollState) charge(key netdata.FlowKey, res attribution.Result, shares []flows.MinuteBytes) int64 {
+	var total int64
+	for _, share := range shares {
+		total += int64(share.Bytes)
+		switch res.Status {
+		case attribution.Strong:
+			p.at(key.Src, res.Groups[0], share.Minute).bytes += int64(share.Bytes)
+		case attribution.Ambiguous:
+			for _, g := range res.Groups {
+				p.at(key.Src, g, share.Minute).ambiguousBytes += int64(share.Bytes)
+				k := bucket{ip: key.Src, group: g, minute: share.Minute}
+				if p.ambiguous[k] == nil {
+					p.ambiguous[k] = map[netip.Addr]bool{}
+				}
+				p.ambiguous[k][key.Dst] = true
+			}
+		}
+	}
+	return total
 }
 
 // resolveDevice maps a client address to a device identity: WireGuard

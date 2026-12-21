@@ -9,6 +9,10 @@ export interface Device {
   first_seen: string | null;
   last_seen: string | null;
   claimed_by: string;
+  /** Ignored devices keep only their identity; nothing is recorded about them. */
+  ignored: boolean;
+  /** When usage storage started; null when unassigned or assigned before this was recorded. */
+  assigned_at: string | null;
 }
 
 export interface RecentTraffic {
@@ -21,8 +25,17 @@ export interface RecentTraffic {
   last_activity: string;
 }
 
+/** The last time an unassigned device used a group; nothing else is stored for it. */
+export interface TouchedGroup {
+  group_id: number;
+  last_seen: string;
+}
+
 export interface DeviceListItem extends Device {
+  /** Assigned devices only. */
   recent: RecentTraffic[];
+  /** Unassigned devices only, newest first. */
+  touched: TouchedGroup[];
 }
 
 export interface DeviceUpdate {

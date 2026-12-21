@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
 )
@@ -18,26 +20,22 @@ type PollCommit struct {
 
 // CommitPoll upserts devices, adds the usage deltas and stores the status.
 // Usage for a device without a sighting is an error.
+//
+// Only devices assigned to a person get per-minute usage, and only from the
+// minute they were assigned. Unassigned devices keep their identity, last
+// sighting and the last time they touched each group; ignored devices keep
+// nothing but their identity.
 func (s *Store) CommitPoll(ctx context.Context, c PollCommit) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		ids := make(map[domain.DeviceKey]domain.DeviceID, len(c.Sightings))
+		devices := make(map[domain.DeviceKey]sightedDevice, len(c.Sightings))
 		for _, sg := range c.Sightings {
-			var id domain.DeviceID
-			err := tx.QueryRowContext(ctx, `
-				INSERT INTO devices (kind, ident, hostname, last_ip, first_seen, last_seen)
-				VALUES (?, ?, ?, ?, ?, ?)
-				ON CONFLICT (kind, ident) DO UPDATE SET
-					hostname = CASE WHEN excluded.hostname <> '' THEN excluded.hostname ELSE devices.hostname END,
-					last_ip = excluded.last_ip,
-					last_seen = MAX(devices.last_seen, excluded.last_seen)
-				RETURNING id`,
-				sg.Key.Kind, sg.Key.Ident, sg.Hostname, sg.IP.String(), sg.At.Unix(), sg.At.Unix()).Scan(&id)
+			d, err := upsertSighting(ctx, tx, sg)
 			if err != nil {
 				return fmt.Errorf("upsert device %s: %w", sg.Key, err)
 			}
-			ids[sg.Key] = id
+			devices[sg.Key] = d
 		}
-		stmt, err := tx.PrepareContext(ctx, `
+		usage, err := tx.PrepareContext(ctx, `
 			INSERT INTO usage_minutes (device_id, group_id, minute, bytes, ambiguous_bytes, ambiguous_addrs, shared_lookup, marker_lookup)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (device_id, group_id, minute) DO UPDATE SET
@@ -49,20 +47,75 @@ func (s *Store) CommitPoll(ctx context.Context, c PollCommit) error {
 		if err != nil {
 			return err
 		}
-		defer stmt.Close()
+		defer usage.Close()
+		touched, err := tx.PrepareContext(ctx, touchGroupSQL)
+		if err != nil {
+			return err
+		}
+		defer touched.Close()
 		for _, u := range c.Usage {
-			id, ok := ids[u.Device]
-			if !ok {
+			d, ok := devices[u.Device]
+			switch {
+			case !ok:
 				return fmt.Errorf("usage for unknown device %s", u.Device)
-			}
-			_, err := stmt.ExecContext(ctx, id, u.Group, u.Minute, u.Bytes, u.AmbiguousBytes, u.AmbiguousAddrs,
-				boolInt(u.SharedLookup), boolInt(u.MarkerLookup))
-			if err != nil {
-				return err
+			case d.ignored:
+				continue
+			case !d.assigned:
+				if _, err := touched.ExecContext(ctx, d.id, u.Group, u.Minute.Time().Unix()); err != nil {
+					return err
+				}
+			case u.Minute >= d.usageFrom:
+				_, err := usage.ExecContext(ctx, d.id, u.Group, u.Minute, u.Bytes, u.AmbiguousBytes, u.AmbiguousAddrs,
+					boolInt(u.SharedLookup), boolInt(u.MarkerLookup))
+				if err != nil {
+					return err
+				}
 			}
 		}
 		return writeStatus(ctx, tx, c.Status)
 	})
+}
+
+const touchGroupSQL = `
+	INSERT INTO device_groups (device_id, group_id, last_seen) VALUES (?, ?, ?)
+	ON CONFLICT (device_id, group_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
+
+// sightedDevice is what CommitPoll needs to know about a sighted device.
+type sightedDevice struct {
+	id       domain.DeviceID
+	assigned bool
+	ignored  bool
+	// usageFrom is the first minute whose usage is stored.
+	usageFrom domain.Minute
+}
+
+// upsertSighting creates the device or refreshes its address and last
+// sighting; an ignored device is left untouched.
+func upsertSighting(ctx context.Context, tx *sql.Tx, sg domain.DeviceSighting) (sightedDevice, error) {
+	var d sightedDevice
+	var assignedAt int64
+	err := tx.QueryRowContext(ctx, `SELECT id, person_id IS NOT NULL, ignored, assigned_at FROM devices WHERE kind = ? AND ident = ?`,
+		sg.Key.Kind, sg.Key.Ident).Scan(&d.id, &d.assigned, &d.ignored, &assignedAt)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		err = tx.QueryRowContext(ctx, `
+			INSERT INTO devices (kind, ident, hostname, last_ip, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)
+			RETURNING id`, sg.Key.Kind, sg.Key.Ident, sg.Hostname, sg.IP.String(), sg.At.Unix(), sg.At.Unix()).Scan(&d.id)
+		return d, err
+	case err != nil:
+		return d, err
+	case d.ignored:
+		return d, nil
+	}
+	d.usageFrom = domain.MinuteOf(time.Unix(assignedAt, 0))
+	_, err = tx.ExecContext(ctx, `
+		UPDATE devices SET
+			hostname = CASE WHEN ? <> '' THEN ? ELSE hostname END,
+			last_ip = ?,
+			first_seen = CASE WHEN first_seen = 0 THEN ? ELSE first_seen END,
+			last_seen = MAX(last_seen, ?)
+		WHERE id = ?`, sg.Hostname, sg.Hostname, sg.IP.String(), sg.At.Unix(), sg.At.Unix(), d.id)
+	return d, err
 }
 
 // UsageMinutes returns raw rows in r ordered by device, group and minute.
@@ -188,15 +241,16 @@ func (s *Store) Blocks(ctx context.Context, r domain.MinuteRange) ([]domain.Woul
 	return out, rows.Err()
 }
 
-// Prune deletes raw minutes before rawBefore and charged minutes and
-// blocks before chargedBefore.
+// Prune deletes raw minutes and unassigned devices' group sightings before
+// rawBefore, and charged minutes and blocks before chargedBefore.
 func (s *Store) Prune(ctx context.Context, rawBefore, chargedBefore domain.Minute) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, q := range []struct {
 			sql string
-			arg domain.Minute
+			arg any
 		}{
 			{`DELETE FROM usage_minutes WHERE minute < ?`, rawBefore},
+			{`DELETE FROM device_groups WHERE last_seen < ?`, rawBefore.Time().Unix()},
 			{`DELETE FROM charged_minutes WHERE minute < ?`, chargedBefore},
 			{`DELETE FROM would_be_blocks WHERE end_min < ?`, chargedBefore},
 		} {

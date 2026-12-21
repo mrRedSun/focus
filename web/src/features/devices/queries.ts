@@ -34,3 +34,11 @@ export function useClaimDevice() {
   const invalidate = useInvalidateDevices();
   return useMutation({ mutationFn: devicesApi.claim, onSuccess: invalidate });
 }
+
+export function useSetDeviceIgnored() {
+  const invalidate = useInvalidateDevices();
+  return useMutation({
+    mutationFn: ({ id, ignored }: { id: number; ignored: boolean }) => devicesApi.setIgnored(id, ignored),
+    onSuccess: invalidate,
+  });
+}

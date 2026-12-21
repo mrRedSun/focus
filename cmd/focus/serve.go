@@ -51,10 +51,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	led := ledger.New(st, cfg.Location)
 	col := collector.New(link, st, led, collector.Settings{
-		PollInterval:  cfg.PollInterval,
-		ClientNets:    cfg.ClientNets,
-		WireGuardNets: cfg.WireGuardNets,
-		AddressHold:   cfg.AddressHold,
+		PollInterval:     cfg.PollInterval,
+		ClientNets:       cfg.ClientNets,
+		WireGuardNets:    cfg.WireGuardNets,
+		LocalNets:        cfg.LocalNets,
+		AddressHold:      cfg.AddressHold,
+		BackfillWindow:   cfg.BackfillWindow,
+		BackfillMaxFlows: cfg.BackfillMaxFlows,
 	}, log.With("component", "collector"))
 
 	now := time.Now

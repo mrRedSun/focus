@@ -38,12 +38,20 @@ type Settings struct {
 	PollInterval  time.Duration
 	ClientNets    []netip.Prefix
 	WireGuardNets []netip.Prefix
-	AddressHold   time.Duration
+	// LocalNets are destinations whose flows are ignored (they never leave
+	// the network); config includes the client networks.
+	LocalNets   []netip.Prefix
+	AddressHold time.Duration
+	// BackfillWindow keeps an unattributed flow's bytes for a late DNS
+	// answer; 0 turns backfill off. It must stay below recomputeWindow
+	// (config.MaxBackfillWindow).
+	BackfillWindow   time.Duration
+	BackfillMaxFlows int
 }
 
 const (
 	// recomputeWindow is how much recent history each poll re-derives, so
-	// gap bridging and late lookups settle.
+	// gap bridging, late lookups and backfilled bytes settle.
 	recomputeWindow = 60
 	// rewindBytes is how far the query log is re-read after a restart to
 	// rebuild the in-memory attribution table.
@@ -65,8 +73,11 @@ type Collector struct {
 	log      *slog.Logger
 	now      func() time.Time
 
-	attr  *attribution.Tracker
-	flows *flows.Tracker[attribution.Result]
+	attr    *attribution.Tracker
+	flows   *flows.Tracker[attribution.Result]
+	pending *pendingFlows
+	// backfilled is the bytes charged late since the collector started.
+	backfilled int64
 
 	started   bool
 	request   router.Cursor
@@ -84,7 +95,8 @@ func New(link router.Link, s Store, ledger Recomputer, settings Settings, log *s
 		attr: attribution.New(settings.AddressHold, maxAttribution),
 		// Deltas older than three intervals are dropped rather than charged
 		// in one burst.
-		flows: flows.New[attribution.Result](3 * settings.PollInterval),
+		flows:   flows.New[attribution.Result](3 * settings.PollInterval),
+		pending: newPendingFlows(settings.BackfillWindow, settings.BackfillMaxFlows),
 	}
 }
 
@@ -143,8 +155,9 @@ func (c *Collector) Poll(ctx context.Context) error {
 	read := snap.QuerylogLines(c.aligned)
 	p.ingestQuerylog(read.Lines, c.attr)
 	conntrack, cres := netdata.ParseConntrack(snap.Conntrack)
-	update := p.ingestFlows(conntrack, snap.Now, c.flows, c.attr)
+	update := p.ingestFlows(conntrack, snap.Now, c.flows, c.attr, c.pending)
 	c.attr.Prune(snap.Now)
+	c.backfilled += p.backfilled
 
 	sightings, usage := p.result(snap.Now)
 	status := domain.CollectorStatus{
@@ -154,6 +167,7 @@ func (c *Collector) Poll(ctx context.Context) error {
 		ParseErrors:   nres.Malformed + cres.Malformed + p.parseErrors,
 		UnresolvedIPs: len(p.unresolved), AttributionSize: c.attr.Len(),
 		CursorInode: read.Next.Inode, CursorOffset: read.Next.Offset,
+		PendingFlows: c.pending.len(), BackfilledBytes: c.backfilled, PendingDropped: c.pending.dropped,
 	}
 	if err := c.store.CommitPoll(ctx, store.PollCommit{Sightings: sightings, Usage: usage, Status: status}); err != nil {
 		return fmt.Errorf("store poll: %w", err)

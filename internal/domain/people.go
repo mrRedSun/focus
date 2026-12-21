@@ -59,6 +59,13 @@ type Device struct {
 	FirstSeen time.Time
 	LastSeen  time.Time
 	ClaimedBy string
+	// Ignored devices keep only their identity; nothing is recorded about
+	// them. Only unassigned devices can be ignored.
+	Ignored bool
+	// AssignedAt is when the device was assigned to its person; usage is
+	// stored from then on (zero when unassigned or assigned before
+	// assignment times were recorded).
+	AssignedAt time.Time
 }
 
 // ValidateDeviceLabel checks a device label (empty is allowed).

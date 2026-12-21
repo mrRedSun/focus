@@ -118,6 +118,9 @@ type collectorDTO struct {
 	ParseErrors     int     `json:"parse_errors"`
 	UnresolvedIPs   int     `json:"unresolved_ips"`
 	AttributionSize int     `json:"attribution_size"`
+	PendingFlows    int     `json:"pending_flows"`
+	BackfilledBytes int64   `json:"backfilled_bytes"`
+	PendingDropped  int     `json:"pending_dropped"`
 }
 
 func toCollector(v service.CollectorView) collectorDTO {
@@ -127,5 +130,6 @@ func toCollector(v service.CollectorView) collectorDTO {
 		LastDurationMS: v.LastDurationMS, RouterNow: ts(v.RouterNow), Flows: v.Flows, NewFlows: v.NewFlows,
 		QuerylogLines: v.QuerylogLines, QuerylogBytes: v.QuerylogBytes, SkippedBytes: v.SkippedBytes,
 		ParseErrors: v.ParseErrors, UnresolvedIPs: v.UnresolvedIPs, AttributionSize: v.AttributionSize,
+		PendingFlows: v.PendingFlows, BackfilledBytes: v.BackfilledBytes, PendingDropped: v.PendingDropped,
 	}
 }

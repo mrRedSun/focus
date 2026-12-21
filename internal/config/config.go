@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +19,12 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
 )
+
+// MaxBackfillWindow is the longest attribution.backfill_window. It must stay
+// below the collector's 60-minute recompute window minus the flow spread
+// (up to 6 min) and the longest gap bridge (30 min), so backfilled minutes
+// and the charges they cause are always re-derived.
+const MaxBackfillWindow = 20 * time.Minute
 
 // Config is the validated configuration.
 type Config struct {
@@ -30,10 +37,19 @@ type Config struct {
 	ClientNets []netip.Prefix
 	// WireGuardNets identify devices by tunnel address instead of MAC.
 	WireGuardNets []netip.Prefix
+	// LocalNets are destinations that never leave the network (the client
+	// networks plus networks.local); flows to them are ignored.
+	LocalNets []netip.Prefix
 	// TrustedProxies may set Remote-User and X-Forwarded-For.
 	TrustedProxies []netip.Prefix
 	// AddressHold is the minimum time an attributed address is remembered.
 	AddressHold time.Duration
+	// BackfillWindow is how long the download bytes of a flow that is still
+	// unattributed are kept, so a late DNS answer can charge them to their
+	// original minutes. 0 turns backfill off.
+	BackfillWindow time.Duration
+	// BackfillMaxFlows caps the flows waiting for a late answer.
+	BackfillMaxFlows int
 	// NotifierURL is reserved for warnings in phase 3; unused in shadow mode.
 	NotifierURL string
 }
@@ -66,12 +82,15 @@ type file struct {
 	Networks struct {
 		Clients   []string `yaml:"clients"`
 		WireGuard []string `yaml:"wireguard"`
+		Local     []string `yaml:"local"`
 	} `yaml:"networks"`
 	Proxy struct {
 		TrustedCIDRs []string `yaml:"trusted_cidrs"`
 	} `yaml:"proxy"`
 	Attribution struct {
-		MinHold string `yaml:"min_hold"`
+		MinHold          string `yaml:"min_hold"`
+		BackfillWindow   string `yaml:"backfill_window"`
+		BackfillMaxFlows int    `yaml:"backfill_max_flows"`
 	} `yaml:"attribution"`
 	Notifier struct {
 		URL string `yaml:"url"`
@@ -88,6 +107,8 @@ func defaults() file {
 	f.Router.User = "focus"
 	f.Router.Timeout = "30s"
 	f.Attribution.MinHold = "15m"
+	f.Attribution.BackfillWindow = "15m"
+	f.Attribution.BackfillMaxFlows = 20_000
 	return f
 }
 
@@ -125,6 +146,7 @@ func applyEnv(f *file, getenv func(string) string) error {
 		"FOCUS_ROUTER_KNOWN_HOST_KEY": &f.Router.KnownHostKey,
 		"FOCUS_ROUTER_TIMEOUT":        &f.Router.Timeout,
 		"FOCUS_ATTRIBUTION_MIN_HOLD":  &f.Attribution.MinHold,
+		"FOCUS_BACKFILL_WINDOW":       &f.Attribution.BackfillWindow,
 		"FOCUS_NOTIFIER_URL":          &f.Notifier.URL,
 	}
 	for name, dst := range str {
@@ -135,6 +157,7 @@ func applyEnv(f *file, getenv func(string) string) error {
 	lists := map[string]*[]string{
 		"FOCUS_CLIENT_CIDRS":    &f.Networks.Clients,
 		"FOCUS_WIREGUARD_CIDRS": &f.Networks.WireGuard,
+		"FOCUS_LOCAL_CIDRS":     &f.Networks.Local,
 		"FOCUS_PROXY_CIDRS":     &f.Proxy.TrustedCIDRs,
 	}
 	for name, dst := range lists {
@@ -148,6 +171,13 @@ func applyEnv(f *file, getenv func(string) string) error {
 			return fmt.Errorf("FOCUS_ROUTER_PORT: %q is not a number", v)
 		}
 		f.Router.Port = port
+	}
+	if v := getenv("FOCUS_BACKFILL_MAX_FLOWS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("FOCUS_BACKFILL_MAX_FLOWS: %q is not a number", v)
+		}
+		f.Attribution.BackfillMaxFlows = n
 	}
 	return nil
 }
@@ -181,6 +211,11 @@ func (f file) validate() (Config, error) {
 	c.Location = loc
 	c.PollInterval = duration(f.PollInterval, "poll_interval", 20*time.Second, 120*time.Second, bad)
 	c.AddressHold = duration(f.Attribution.MinHold, "attribution.min_hold", time.Minute, 2*time.Hour, bad)
+	c.BackfillWindow = duration(f.Attribution.BackfillWindow, "attribution.backfill_window", 0, MaxBackfillWindow, bad)
+	c.BackfillMaxFlows = f.Attribution.BackfillMaxFlows
+	if c.BackfillMaxFlows < 100 || c.BackfillMaxFlows > 1_000_000 {
+		bad("attribution.backfill_max_flows", "must be 100 to 1000000")
+	}
 
 	r := f.Router
 	c.Router = Router{Host: r.Host, Port: r.Port, User: r.User, KeyFile: r.KeyFile}
@@ -207,6 +242,7 @@ func (f file) validate() (Config, error) {
 
 	c.ClientNets = prefixes(f.Networks.Clients, "networks.clients", true, bad)
 	c.WireGuardNets = prefixes(f.Networks.WireGuard, "networks.wireguard", false, bad)
+	c.LocalNets = append(slices.Clone(c.ClientNets), prefixes(f.Networks.Local, "networks.local", false, bad)...)
 	c.TrustedProxies = prefixes(f.Proxy.TrustedCIDRs, "proxy.trusted_cidrs", true, bad)
 
 	if c.NotifierURL != "" {

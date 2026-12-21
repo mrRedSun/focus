@@ -44,6 +44,7 @@ func New(svc Services, opt Options) http.Handler {
 	app.HandleFunc("POST /api/people", a.createPerson)
 	app.HandleFunc("GET /api/devices", a.listDevices)
 	app.HandleFunc("PATCH /api/devices/{id}", a.updateDevice)
+	app.HandleFunc("PUT /api/devices/{id}/ignored", a.setDeviceIgnored)
 	app.HandleFunc("POST /api/devices/claim", a.claimDevice)
 	app.HandleFunc("GET /api/groups", a.listGroups)
 	app.HandleFunc("POST /api/groups", a.createGroup)
