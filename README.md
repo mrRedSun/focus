@@ -104,7 +104,7 @@ message naming the field.
 | `networks.clients` | `FOCUS_CLIENT_CIDRS` | required | Comma-separated in the environment |
 | `networks.wireguard` | `FOCUS_WIREGUARD_CIDRS` | none | Peers identified by tunnel IP |
 | `networks.local` | `FOCUS_LOCAL_CIDRS` | none | Extra destinations that never leave the network (e.g. the router address); flows to them and to the client networks are ignored |
-| `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Forwarded-For` |
+| `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Real-Ip` / `X-Forwarded-For` |
 | `attribution.min_hold` | `FOCUS_ATTRIBUTION_MIN_HOLD` | `15m` | 1 min to 2 h |
 | `attribution.backfill_window` | `FOCUS_BACKFILL_WINDOW` | `15m` | 0 (off) to 20 min; how long an unattributed flow's bytes wait for a late DNS answer. Must stay below the 60 min recompute window |
 | `attribution.backfill_max_flows` | `FOCUS_BACKFILL_MAX_FLOWS` | `20000` | 100 to 1 000 000 flows waiting for an answer; drops are on the Collector page |
@@ -122,11 +122,15 @@ from the design.
 ### Authentication
 
 The dashboard runs behind a reverse proxy with forward-auth. focus trusts
-`Remote-User` and `X-Forwarded-For` only when the TCP peer is inside
-`proxy.trusted_cidrs`; every other request to the API or dashboard gets 401.
-`/healthz` and `/readyz` stay open. The client address is the right-most
-`X-Forwarded-For` entry that is not a trusted proxy; it powers "this is my
-device" (address → MAC via the latest leases and ARP table). Writes require
+`Remote-User`, `X-Real-Ip` and `X-Forwarded-For` only when the TCP peer is
+inside `proxy.trusted_cidrs`; every other request to the API or dashboard
+gets 401. `/healthz` and `/readyz` stay open. The client address is the one
+the proxy determined, `X-Real-Ip` (so a proxy that trusts a CDN's forwarded
+headers reports the real client, not the CDN edge); without it, the
+right-most `X-Forwarded-For` entry that is not a trusted proxy. The proxy must
+set `X-Real-Ip` itself (Traefik does) rather than pass a client's value
+through. The client address powers "this is my device" (address → MAC via
+the latest leases and ARP table). Writes require
 `Content-Type: application/json` and are refused when the browser marks them
 cross-site.
 

@@ -13,8 +13,9 @@ import (
 // Identity is the authenticated viewer, as asserted by the trusted proxy.
 type Identity struct {
 	User string
-	// ClientIP is the viewer's address from X-Forwarded-For; invalid when
-	// the proxy did not send one.
+	// ClientIP is the viewer's address as the trusted proxy determined it
+	// (X-Real-Ip, else X-Forwarded-For); invalid when the proxy did not send
+	// one.
 	ClientIP netip.Addr
 }
 
@@ -42,7 +43,7 @@ func requireProxy(trusted []netip.Prefix, next http.Handler) http.Handler {
 			writeError(w, r, errUnauthenticated)
 			return
 		}
-		id := Identity{User: user, ClientIP: clientIP(r.Header.Values("X-Forwarded-For"), trusted)}
+		id := Identity{User: user, ClientIP: clientIP(r.Header, trusted)}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
 	})
 }
@@ -59,10 +60,36 @@ func validUser(u string) bool {
 	return true
 }
 
-// clientIP walks X-Forwarded-For from the right, skipping trusted proxies,
-// and returns the first other address. Anything unparsable on the way
-// makes the address unknown rather than guessed.
-func clientIP(headers []string, trusted []netip.Prefix) netip.Addr {
+// clientIP returns the viewer's address from the headers of a request whose
+// TCP peer is a trusted proxy (requireProxy rejects every other peer).
+//
+// X-Real-Ip comes first: it is the client the proxy determined, which is
+// right when the proxy itself trusts a CDN's forwarded headers (the
+// rightmost X-Forwarded-For entry is then the CDN edge). An X-Real-Ip that is
+// itself a trusted proxy says nothing about the client and falls back to
+// X-Forwarded-For; one that is unparsable, or sent more than once, makes the
+// address unknown rather than guessed.
+func clientIP(h http.Header, trusted []netip.Prefix) netip.Addr {
+	switch real := h.Values("X-Real-Ip"); len(real) {
+	case 0:
+	case 1:
+		addr, err := netip.ParseAddr(strings.TrimSpace(real[0]))
+		if err != nil {
+			return netip.Addr{}
+		}
+		if addr = addr.Unmap(); !netdata.InNets(trusted, addr) {
+			return addr
+		}
+	default:
+		return netip.Addr{}
+	}
+	return forwardedFor(h.Values("X-Forwarded-For"), trusted)
+}
+
+// forwardedFor walks X-Forwarded-For from the right, skipping trusted
+// proxies, and returns the first other address. Anything unparsable on the
+// way makes the address unknown rather than guessed.
+func forwardedFor(headers []string, trusted []netip.Prefix) netip.Addr {
 	var hops []string
 	for _, h := range headers {
 		hops = append(hops, strings.Split(h, ",")...)

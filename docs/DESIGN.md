@@ -452,6 +452,13 @@ Choices the design left open, taken while building shadow mode.
   - *Write volume.* Only addresses changed in a poll are written (a few
     hundred at home); pruning and the summary walk the in-memory table once
     per poll each.
+- **Client address from the proxy.** The viewer's address is the trusted
+  proxy's `X-Real-Ip`, then the right-most untrusted `X-Forwarded-For`
+  entry. Found live: when the proxy trusts a CDN's forwarded headers, the
+  right-most `X-Forwarded-For` entry is the CDN edge while `X-Real-Ip` is the
+  client the proxy determined. An `X-Real-Ip` that is itself a trusted proxy
+  falls back to `X-Forwarded-For`; an unparsable or repeated one makes the
+  address unknown.
 - **Toolchain.** `go 1.26.5` (newest installed) with `toolchain go1.26.12`,
   because govulncheck reports standard-library vulnerabilities fixed after
   1.26.5. The dashboard uses TypeScript 6.0 because typescript-eslint does not

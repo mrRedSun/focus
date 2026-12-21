@@ -34,7 +34,7 @@ networks:
   local: [192.168.1.1/32]
 
 proxy:
-  # Only these peers may assert Remote-User and X-Forwarded-For
+  # Only these peers may assert Remote-User, X-Real-Ip and X-Forwarded-For
   # (the reverse proxy running forward-auth).
   trusted_cidrs: [172.16.0.0/12]
 

@@ -62,5 +62,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The viewer's address is taken from the trusted proxy's `X-Real-Ip` when
+  it sends one: behind a CDN the proxy trusts, focus showed the CDN edge
+  (the right-most `X-Forwarded-For` entry) instead of the client.
 - Short connections whose DNS answer reached the query log after the
   connection's bytes were never counted.

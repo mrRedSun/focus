@@ -134,25 +134,61 @@ func TestAuthentication(t *testing.T) {
 func TestClientIP(t *testing.T) {
 	tests := []struct {
 		name    string
-		headers []string
+		forward []string // X-Forwarded-For values
+		real    []string // X-Real-Ip values
 		want    string
 	}{
-		{"single", []string{"10.20.0.20"}, "10.20.0.20"},
-		{"rightmost untrusted wins over a spoofed left entry", []string{"203.0.113.9, 10.20.0.20"}, "10.20.0.20"},
-		{"trusted hops are skipped", []string{"10.20.0.20, 192.0.2.11"}, "10.20.0.20"},
-		{"several headers", []string{"10.20.0.20", "192.0.2.11"}, "10.20.0.20"},
-		{"garbage makes the address unknown", []string{"10.20.0.20, nonsense"}, ""},
-		{"only proxies", []string{"192.0.2.10"}, ""},
-		{"missing", nil, ""},
-		{"mapped", []string{"::ffff:10.20.0.20"}, "10.20.0.20"},
+		{"single", []string{"10.20.0.20"}, nil, "10.20.0.20"},
+		{"rightmost untrusted wins over a spoofed left entry", []string{"203.0.113.9, 10.20.0.20"}, nil, "10.20.0.20"},
+		{"trusted hops are skipped", []string{"10.20.0.20, 192.0.2.11"}, nil, "10.20.0.20"},
+		{"several headers", []string{"10.20.0.20", "192.0.2.11"}, nil, "10.20.0.20"},
+		{"garbage makes the address unknown", []string{"10.20.0.20, nonsense"}, nil, ""},
+		{"only proxies", []string{"192.0.2.10"}, nil, ""},
+		{"missing", nil, nil, ""},
+		{"mapped", []string{"::ffff:10.20.0.20"}, nil, "10.20.0.20"},
+		// Through a CDN the proxy trusts: X-Forwarded-For ends with the CDN
+		// edge, X-Real-Ip is the client the proxy determined.
+		{"x-real-ip wins over the cdn edge", []string{"198.51.100.7, 203.0.113.50"}, []string{"198.51.100.7"}, "198.51.100.7"},
+		{"x-real-ip alone", nil, []string{" 10.20.0.20 "}, "10.20.0.20"},
+		{"x-real-ip mapped", nil, []string{"::ffff:10.20.0.20"}, "10.20.0.20"},
+		{"x-real-ip naming a proxy falls back", []string{"10.20.0.20"}, []string{"192.0.2.10"}, "10.20.0.20"},
+		{"garbage x-real-ip makes the address unknown", []string{"10.20.0.20"}, []string{"nonsense"}, ""},
+		{"several x-real-ip headers make the address unknown", []string{"10.20.0.20"}, []string{"10.20.0.20", "10.20.0.21"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := clientIP(tt.headers, trusted)
+			h := http.Header{}
+			for _, v := range tt.forward {
+				h.Add("X-Forwarded-For", v)
+			}
+			for _, v := range tt.real {
+				h.Add("X-Real-Ip", v)
+			}
+			got := clientIP(h, trusted)
 			if (tt.want == "" && got.IsValid()) || (tt.want != "" && got.String() != tt.want) {
 				t.Fatalf("clientIP = %v, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestMeUsesTheClientTheProxyDetermined(t *testing.T) {
+	h, _ := newHandler(t)
+	// Through a CDN: the proxy's X-Real-Ip names the home WAN address, the
+	// rightmost X-Forwarded-For entry is the CDN edge.
+	w, me := do(t, h, req{method: "GET", path: "/api/me", headers: map[string]string{
+		"X-Forwarded-For": "198.51.100.7, 203.0.113.50", "X-Real-Ip": "198.51.100.7",
+	}})
+	if w.Code != 200 || me["client_ip"] != "198.51.100.7" {
+		t.Fatalf("me via x-real-ip = %d %v", w.Code, me)
+	}
+	// Without X-Real-Ip the X-Forwarded-For handling is unchanged.
+	if w, me := do(t, h, req{method: "GET", path: "/api/me"}); w.Code != 200 || me["client_ip"] != phoneIP {
+		t.Fatalf("me via x-forwarded-for = %d %v", w.Code, me)
+	}
+	// An untrusted peer cannot assert either header: it is not admitted.
+	if w, _ := do(t, h, req{method: "GET", path: "/api/me", peer: "10.20.0.20:5000", headers: map[string]string{"X-Real-Ip": phoneIP}}); w.Code != 401 {
+		t.Fatalf("untrusted peer with x-real-ip = %d", w.Code)
 	}
 }
 
