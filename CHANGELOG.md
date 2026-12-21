@@ -62,6 +62,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A Reddit session counted 0 minutes: `webview.devvit.net` (Reddit's
+  developer platform, loaded inside Reddit) answers Reddit's own Fastly
+  addresses, so every lookup of it made them ambiguous, per device and in
+  the shared address table for 14 days. The Reddit seed now has
+  `devvit.net`, `redditblog.com`, `reddithelp.com` and `redditgifts.com`
+  (Reddit names that resolve straight to those addresses without a CNAME);
+  migration 0005 adds them to an existing group named "Reddit".
+- Collisions explain and heal themselves: the registrable domain of each
+  colliding name is kept per address (the last 4, per device in memory and
+  in the shared address table, migration 0004). When the catalogue changes,
+  collisions whose cause is now a strong name of a group become sightings of
+  that group in both tables, and live flows stuck as ambiguous are judged
+  again, so adding the missing domain takes effect at the next poll instead
+  of after 14 days. Collisions stored before this release have no cause and
+  expire as before. Adding a strong name no longer makes the shared table
+  forget the group's sightings (removing one still does).
+- The Collector page has a Collisions card (per group: the colliding
+  domains, how many of the group's addresses each answered, last seen), and
+  History shows the ambiguous data next to the ambiguous minutes.
 - "This device" says plainly when the request came from outside the client
   networks (the device does not use the home DNS: VPN DNS, browser secure
   DNS, iCloud Private Relay), instead of reporting the address as missing

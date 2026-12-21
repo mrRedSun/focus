@@ -30,7 +30,11 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
    domain marks `(client, address)` as belonging to a group for
    `max(TTL, 15 min)`. If the same client also resolved the address for a
    name outside the catalogue (or a shared front-end name), the address is
-   *ambiguous* and its bytes are not counted. A shared address table,
+   *ambiguous* and its bytes are not counted. The registrable domain of each
+   colliding name is remembered (the last 4 per address), shown per group in
+   the Collector page's Collisions card, and dropped once the catalogue
+   covers it, so adding a missing domain to its group fixes attribution at
+   the next poll. A shared address table,
    learned from every client's answers and kept for
    `attribution.shared_retention` (14 days), is the fallback for flows the
    device never looked up itself (VPN DNS, a browser with its own DoH): an
@@ -60,6 +64,10 @@ their identity, last sighting and the last time they used each group (for
 the Devices page and claiming); ignored devices keep only their identity.
 The shared address table stores address → group facts only (when an address
 answered which group's names, how often), never which device looked it up.
+For addresses with a group sighting it also keeps the registrable domains
+(for example `devvit.net`) of the last 4 other names they answered, so
+collisions can be explained and healed; for every other address it keeps no
+names.
 
 Raw per-minute data is kept 30 days and charged minutes and would-be blocks
 one year. The **replay** command recomputes past days after a threshold or
