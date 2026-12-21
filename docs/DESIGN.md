@@ -259,3 +259,60 @@ only.
 3. Enforcement: router `apply`, AdGuard local filter, nft table, conntrack
    kill, warnings, override for the owner (end a block early from the
    dashboard; logged).
+
+## Decisions made during phase 1
+
+Choices the design left open, taken while building shadow mode.
+
+- **Snapshot frame.** Text sections end at the next `@@` marker line; query
+  log parts are length-framed (`@@querylog <rotated|current> <inode> <size>
+  <offset> <length>` followed by exactly `<length>` bytes and a newline), so
+  partial lines and marker-like text cannot break the frame. The agent copies
+  each part through a temporary file in `/tmp` to know its exact length, and
+  reads inode and size from the open descriptor (`/proc/self/fd/3`) so they
+  match the bytes it sends.
+- **Query log cursor.** Inode `0` means "no cursor": the agent sends the
+  newest 8 MiB and the server drops the first partial line. The server only
+  advances the cursor past complete lines; a trailing partial line is re-read
+  next time. A capped rotated part keeps the cursor in the old file. After a
+  restart the collector re-reads the last 1 MiB to rebuild the in-memory
+  attribution table (lookup flags are idempotent, so this does not double
+  count).
+- **Agent paths** are fixed in the script; `FOCUS_*` environment overrides
+  exist for the tests only (SSH servers must not accept client environment).
+- **Collision rule.** Any non-strong sighting of an address for the same
+  client within its hold window — a name outside the catalogue, a shared
+  front-end name or an exempt-marker name — or strong sightings for two
+  groups make the address ambiguous. Ambiguous bytes are stored per minute
+  but never count.
+- **Bytes over time.** A flow's delta is spread over the minutes between the
+  two polls in proportion to their overlap, so a 120 s poll fills both
+  minutes. Polls more than three intervals apart start a new baseline
+  instead of charging the whole gap. A flow first seen after a baseline is
+  charged in full.
+- **Exempt mode** applies only to minutes that reach the active threshold.
+  Shared and exempt-marker lookups are stored as per-minute flags; the audio
+  band is off when `audio_max_bytes_per_min` is 0 (Reddit).
+- **Recompute.** Every poll re-derives the last 60 minutes (device
+  outcomes, charged minutes, would-be blocks). Replay uses the same code for
+  any range of up to 31 days, with current group settings and device owners.
+- **Quota history.** Daily quotas replay from the start of the quota day;
+  rolling quotas replay from max(24 h, window + block) before the range, so
+  earlier blocks and their window restarts are included. Minutes inside a
+  rolling would-be block are ignored, as an enforced block would have
+  prevented them. Days on the dashboard and in History are local calendar
+  days (midnight to midnight, like Screen Time), while the daily quota day
+  starts at `reset_at`.
+- **Device identity.** LAN devices by MAC (kind `wifi`, which also covers
+  wired clients), WireGuard peers by tunnel address. Devices are created when
+  they first show catalogue activity, or when claimed.
+- **Seeded groups.** Reddit (daily 30 min) and YouTube (daily 60 min) with
+  the design's domains; `m.youtube.com` is covered by the `youtube.com`
+  suffix. Suffixes are unique across groups. Limits are placeholders for
+  calibration.
+- **Readiness** uses the stored last-success time, so it survives restarts.
+- **Toolchain.** `go 1.26.5` (newest installed) with `toolchain go1.26.12`,
+  because govulncheck reports standard-library vulnerabilities fixed after
+  1.26.5. The dashboard uses TypeScript 6.0 because typescript-eslint does not
+  support TypeScript 7 yet.
+
