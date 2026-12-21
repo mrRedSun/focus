@@ -35,8 +35,10 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
    charged to the device and group of the strong address the flow targets,
    spread over the minutes since the previous poll.
 4. **Activity.** A device-minute is active when its strong-class download
-   reaches the group's threshold and it is not exempt (YouTube Music marker
-   lookups, or audio-sized traffic without foreground lookups).
+   reaches the group's threshold and it is not exempt. Only minutes inside
+   the audio band can be exempt: after a YouTube Music marker lookup, or
+   without recent foreground (shared-name) lookups. Video-rate minutes
+   always count.
 5. **Charging.** A person's minute counts once when any of their devices is
    active; gaps of up to `gap_bridge_min` are bridged.
 6. **Quota.** `daily` (limit, reset time in the configured timezone) or

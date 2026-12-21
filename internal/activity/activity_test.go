@@ -63,16 +63,38 @@ func TestClassify(t *testing.T) {
 			"-AAEA",
 		},
 		{
-			"music marker exempts the following minutes",
+			"music playing with shared lookups every minute is exempt",
 			youtube,
-			[]Sample{s(0, video, "M"), s(5, video, ""), s(9, video, ""), s(10, video, "")},
-			"EEEA",
+			// The YouTube Music app looks up youtubei.googleapis.com and
+			// ytimg.com (shared) all the time; the marker decides.
+			[]Sample{s(0, audio, "MS"), s(1, audio, "S"), s(2, audio, "S"), s(3, audio, "S")},
+			"EEEE",
 		},
 		{
-			"a shared lookup in the same minute overrides the marker",
+			"marker recently seen but video-rate bytes are active",
 			youtube,
-			[]Sample{s(0, 0, "M"), s(2, video, "S"), s(3, video, "")},
-			"-AE",
+			[]Sample{s(0, 0, "M"), s(1, video, "S"), s(2, video, ""), s(3, audio, "S")},
+			"-AAE",
+		},
+		{
+			"the marker expires after its window",
+			youtube,
+			// Shared lookups continue, so without the marker the audio band
+			// rule sees foreground use.
+			[]Sample{s(0, audio, "MS"), s(9, audio, "S"), s(10, audio, "S")},
+			"EEA",
+		},
+		{
+			"top of the audio band is inclusive",
+			youtube,
+			[]Sample{s(0, 2_000_000, "M"), s(1, 2_000_001, "")},
+			"EA",
+		},
+		{
+			"no marker effect when the audio band is off",
+			reddit,
+			[]Sample{s(0, audio, "M"), s(1, audio, "")},
+			"AA",
 		},
 		{
 			"lookup-only minutes are neither active nor exempt",

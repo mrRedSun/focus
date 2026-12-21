@@ -145,17 +145,23 @@ A device-minute is **active** for a group when, in that minute:
   initial default 300 KB), **and**
 - the device is not in an exempt mode (below).
 
-Exempt mode (YouTube Music / background audio), evaluated per device-minute:
+Exempt mode (YouTube Music / background audio), evaluated per device-minute.
+Bitrate decides: only minutes inside the audio band (strong bytes ≤
+`audio_max_bytes_per_min`, initial 2 MB; the band is off when 0) can be
+exempt, and they are when
 
-- an `exempt-marker` name was looked up by the device within
-  `exempt_marker_window` (default 10 min), **and** no non-exempt `shared`
-  presence name (`www.youtube.com`, `m.youtube.com`, `youtubei.googleapis.com`
-  …) was looked up in the same minute; **or**
-- the minute's strong bytes are inside the audio band
-  (`audio_max_bytes_per_min`, initial 2 MB) **and** no shared-class lookup
-  for the group happened in the last `foreground_window` (default 3 min).
-  Video in the foreground keeps looking up thumbnails and API names, audio in
-  the background does not.
+- an `exempt-marker` name (`music.youtube.com`) was looked up by the device
+  within `exempt_marker_window` (default 10 min). Shared-class lookups are
+  ignored in this case: the YouTube Music app itself keeps looking up
+  `youtubei.googleapis.com` and `*.ytimg.com` (album art) while it plays;
+  **or**
+- without a recent marker, no shared-class lookup for the group happened in
+  the last `foreground_window` (default 3 min). Video in the foreground keeps
+  looking up thumbnails and API names, audio in the background does not.
+
+Video above the audio band always counts, marker or not. (Revised during
+phase 1 from "marker AND no shared lookup in the same minute", which would
+never hold while the music app runs.)
 
 Both thresholds are calibrated in shadow mode; the rule set is data, not
 code, so it can be tuned per group.
@@ -306,9 +312,10 @@ Choices the design left open, taken while building shadow mode.
   minutes. Polls more than three intervals apart start a new baseline
   instead of charging the whole gap. A flow first seen after a baseline is
   charged in full.
-- **Exempt mode** applies only to minutes that reach the active threshold.
-  Shared and exempt-marker lookups are stored as per-minute flags; the audio
-  band is off when `audio_max_bytes_per_min` is 0 (Reddit).
+- **Exempt mode** applies only to minutes that reach the active threshold
+  and stay inside the audio band (see "Active minutes"). Shared and
+  exempt-marker lookups are stored as per-minute flags; with
+  `audio_max_bytes_per_min` at 0 (Reddit) nothing is ever exempt.
 - **Recompute.** Every poll re-derives the last 60 minutes (device
   outcomes, charged minutes, would-be blocks). Replay uses the same code for
   any range of up to 31 days, with current group settings and device owners.

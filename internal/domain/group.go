@@ -43,8 +43,9 @@ type Detection struct {
 	// ActiveBytesPerMin is the strong-class download per minute at or
 	// above which a device-minute counts as active.
 	ActiveBytesPerMin int64
-	// AudioMaxBytesPerMin is the top of the background-audio band; zero
-	// turns the audio-band rule off.
+	// AudioMaxBytesPerMin is the top of the audio band. Only minutes at or
+	// below it can be exempt (after an exempt-marker lookup, or without
+	// foreground lookups); zero turns both exemptions off.
 	AudioMaxBytesPerMin int64
 	// ExemptMarkerWindowMin is how long an exempt-marker lookup keeps the
 	// device in exempt mode.

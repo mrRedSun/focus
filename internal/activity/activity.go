@@ -34,11 +34,15 @@ type Outcome struct {
 // interest.
 //
 // A minute is active when its bytes reach ActiveBytesPerMin and it is not
-// exempt. It is exempt when either
-//   - an exempt-marker name was looked up within ExemptMarkerWindowMin and no
-//     shared name was looked up in the same minute, or
-//   - the audio band is on, the bytes are at most AudioMaxBytesPerMin, and no
-//     shared name was looked up within ForegroundWindowMin.
+// exempt. Bitrate decides: only minutes inside the audio band (at most
+// AudioMaxBytesPerMin, band on) can be exempt, and they are when either
+//   - an exempt-marker name was looked up within ExemptMarkerWindowMin
+//     (YouTube Music; shared lookups are ignored here, because the music app
+//     itself looks up youtubei.googleapis.com and ytimg.com), or
+//   - no shared name was looked up within ForegroundWindowMin (background
+//     audio).
+//
+// Video above the audio band always counts, marker or not.
 func Classify(samples []Sample, d domain.Detection) []Outcome {
 	out := make([]Outcome, len(samples))
 	var lastMarker, lastShared domain.Minute
@@ -54,10 +58,10 @@ func Classify(samples []Sample, d domain.Detection) []Outcome {
 		if s.Bytes < d.ActiveBytesPerMin {
 			continue
 		}
-		markerMode := haveMarker && within(s.Minute, lastMarker, d.ExemptMarkerWindowMin) && !s.SharedLookup
+		audioBand := d.AudioMaxBytesPerMin > 0 && s.Bytes <= d.AudioMaxBytesPerMin
+		music := haveMarker && within(s.Minute, lastMarker, d.ExemptMarkerWindowMin)
 		foreground := haveShared && within(s.Minute, lastShared, d.ForegroundWindowMin)
-		audioBand := d.AudioMaxBytesPerMin > 0 && s.Bytes <= d.AudioMaxBytesPerMin && !foreground
-		out[i].Exempt = markerMode || audioBand
+		out[i].Exempt = audioBand && (music || !foreground)
 		out[i].Active = !out[i].Exempt
 	}
 	return out
