@@ -459,6 +459,11 @@ Choices the design left open, taken while building shadow mode.
   client the proxy determined. An `X-Real-Ip` that is itself a trusted proxy
   falls back to `X-Forwarded-For`; an unparsable or repeated one makes the
   address unknown.
+- **Viewers outside the home network.** When the viewer's address is not in
+  `networks.clients`, the request reached focus from outside (the device does
+  not use the home DNS, so the dashboard name resolved to the public
+  address). `/api/me` reports `outside` without asking the router, "This
+  device" says so and points to the device list, and a claim is refused.
 - **Toolchain.** `go 1.26.5` (newest installed) with `toolchain go1.26.12`,
   because govulncheck reports standard-library vulnerabilities fixed after
   1.26.5. The dashboard uses TypeScript 6.0 because typescript-eslint does not

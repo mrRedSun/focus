@@ -51,7 +51,7 @@ func newHandler(t *testing.T) (http.Handler, *store.Store) {
 	now := func() time.Time { return t0 }
 	svc := Services{
 		People:    service.NewPeople(s, now),
-		Devices:   service.NewDevices(s, resolver{}, now),
+		Devices:   service.NewDevices(s, resolver{}, []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}, now),
 		Groups:    service.NewGroups(s, now),
 		Dashboard: service.NewDashboard(s, ledger.New(s, time.UTC), time.UTC, now),
 		Status:    service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true}, now),
@@ -179,11 +179,11 @@ func TestMeUsesTheClientTheProxyDetermined(t *testing.T) {
 	w, me := do(t, h, req{method: "GET", path: "/api/me", headers: map[string]string{
 		"X-Forwarded-For": "198.51.100.7, 203.0.113.50", "X-Real-Ip": "198.51.100.7",
 	}})
-	if w.Code != 200 || me["client_ip"] != "198.51.100.7" {
+	if w.Code != 200 || me["client_ip"] != "198.51.100.7" || me["outside"] != true || me["resolved"] != false {
 		t.Fatalf("me via x-real-ip = %d %v", w.Code, me)
 	}
 	// Without X-Real-Ip the X-Forwarded-For handling is unchanged.
-	if w, me := do(t, h, req{method: "GET", path: "/api/me"}); w.Code != 200 || me["client_ip"] != phoneIP {
+	if w, me := do(t, h, req{method: "GET", path: "/api/me"}); w.Code != 200 || me["client_ip"] != phoneIP || me["outside"] != false {
 		t.Fatalf("me via x-forwarded-for = %d %v", w.Code, me)
 	}
 	// An untrusted peer cannot assert either header: it is not admitted.

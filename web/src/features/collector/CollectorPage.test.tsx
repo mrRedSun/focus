@@ -36,7 +36,7 @@ const status: CollectorStatus = {
 
 describe("CollectorPage", () => {
   it("shows the shared address list per group", async () => {
-    mockApi({ "GET /api/collector": status, "GET /api/me": { user: "alex", client_ip: "10.0.0.2", timezone: "UTC", pending: false, resolved: false, device: null } });
+    mockApi({ "GET /api/collector": status, "GET /api/me": { user: "alex", client_ip: "10.0.0.2", timezone: "UTC", pending: false, outside: false, resolved: false, device: null } });
     renderWithProviders(<CollectorPage />);
     expect(await screen.findByText("Shared address list")).toBeInTheDocument();
     expect(screen.getByText("Fallback on")).toBeInTheDocument();

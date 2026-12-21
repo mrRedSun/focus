@@ -68,7 +68,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	now := time.Now
 	handler := httpapi.New(httpapi.Services{
 		People:    service.NewPeople(st, now),
-		Devices:   service.NewDevices(st, col, now),
+		Devices:   service.NewDevices(st, col, cfg.ClientNets, now),
 		Groups:    service.NewGroups(st, now),
 		Dashboard: service.NewDashboard(st, led, cfg.Location, now),
 		Status:    service.NewStatus(st, service.StatusSettings{PollInterval: cfg.PollInterval, SharedFallback: cfg.Shared.Fallback}, now),

@@ -19,6 +19,8 @@ function describe(m: Me | undefined, error: Error | null): string {
   if (!m) return "Looking up this device…";
   if (m.resolved) return `${m.kind === "wireguard" ? "WireGuard peer" : "MAC"} ${m.ident ?? ""} at ${m.client_ip}`;
   if (!m.client_ip) return "The proxy did not send a client address.";
+  if (m.outside)
+    return `You reached focus from outside the home network (${m.client_ip}), so it can't tell which device this is. Use the home DNS on this device, or assign it from the device list below.`;
   if (m.pending) return "The router has not been read yet; try again in a minute.";
   return `${m.client_ip} is not in the router's leases or ARP table.`;
 }

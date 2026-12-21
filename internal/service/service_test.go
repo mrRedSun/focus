@@ -43,15 +43,16 @@ func (f fakeResolver) ResolveDevice(ip netip.Addr) (domain.DeviceKey, string, bo
 }
 
 var (
-	phoneIP  = netip.MustParseAddr("10.20.0.20")
-	phoneKey = domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
+	clientNets = []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}
+	phoneIP    = netip.MustParseAddr("10.20.0.20")
+	phoneKey   = domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
 )
 
 func TestClaimThisDevice(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	alex, _ := NewPeople(s, clock).Create(ctx, " Alex ")
-	devs := NewDevices(s, fakeResolver{keys: map[netip.Addr]domain.DeviceKey{phoneIP: phoneKey}}, clock)
+	devs := NewDevices(s, fakeResolver{keys: map[netip.Addr]domain.DeviceKey{phoneIP: phoneKey}}, clientNets, clock)
 
 	me, err := devs.WhoAmI(ctx, "alex", phoneIP)
 	if err != nil || !me.Resolved || me.Key != phoneKey || me.Device != nil {
@@ -75,10 +76,25 @@ func TestClaimThisDevice(t *testing.T) {
 	if _, err := devs.Claim(ctx, "alex", phoneIP, 999, ""); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("unknown person: %v", err)
 	}
-	if me, err := devs.WhoAmI(ctx, "alex", netip.Addr{}); err != nil || me.Resolved {
+	if me, err := devs.WhoAmI(ctx, "alex", netip.Addr{}); err != nil || me.Resolved || me.Outside {
 		t.Fatalf("no client address: %+v %v", me, err)
 	}
-	waiting := NewDevices(s, fakeResolver{err: collector.ErrNoSnapshot}, clock)
+	// A LAN address the router does not know is not "outside".
+	if me, err := devs.WhoAmI(ctx, "alex", netip.MustParseAddr("10.20.0.99")); err != nil || me.Resolved || me.Outside {
+		t.Fatalf("unknown LAN address: %+v %v", me, err)
+	}
+	// From outside the client networks (the home WAN address through the
+	// proxy) no device can be resolved, even before the first snapshot.
+	wan := netip.MustParseAddr("198.51.100.7")
+	if me, err := devs.WhoAmI(ctx, "alex", wan); err != nil || !me.Outside || me.Resolved || me.Pending {
+		t.Fatalf("outside address: %+v %v", me, err)
+	}
+	_, err = devs.Claim(ctx, "alex", wan, alex.ID, "")
+	var verr *domain.ValidationError
+	if !errors.As(err, &verr) || verr.Fields["client"] != "this address is outside the home network" {
+		t.Fatalf("claim from outside: %v", err)
+	}
+	waiting := NewDevices(s, fakeResolver{err: collector.ErrNoSnapshot}, clientNets, clock)
 	if me, err := waiting.WhoAmI(ctx, "alex", phoneIP); err != nil || !me.Pending || me.Resolved {
 		t.Fatalf("who am I before the first snapshot: %+v %v", me, err)
 	}
@@ -90,7 +106,7 @@ func TestClaimThisDevice(t *testing.T) {
 func TestDeviceUpdateAndList(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
-	devs := NewDevices(s, fakeResolver{}, clock)
+	devs := NewDevices(s, fakeResolver{}, clientNets, clock)
 	alex, _ := s.CreatePerson(ctx, "Alex", t0)
 	groups, _ := s.ListGroups(ctx)
 	m := domain.MinuteOf(t0)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mrRedSun/focus/internal/collector"
 	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/netdata"
 	"github.com/mrRedSun/focus/internal/store"
 )
 
@@ -33,14 +34,17 @@ type Resolver interface {
 
 // Devices lists, edits and claims devices.
 type Devices struct {
-	store    DeviceStore
-	resolver Resolver
-	now      func() time.Time
+	store      DeviceStore
+	resolver   Resolver
+	clientNets []netip.Prefix
+	now        func() time.Time
 }
 
-// NewDevices returns the devices service.
-func NewDevices(s DeviceStore, r Resolver, now func() time.Time) *Devices {
-	return &Devices{store: s, resolver: r, now: now}
+// NewDevices returns the devices service. clientNets are the LAN/VPN
+// networks (networks.clients); a viewer outside them cannot be mapped to a
+// device.
+func NewDevices(s DeviceStore, r Resolver, clientNets []netip.Prefix, now func() time.Time) *Devices {
+	return &Devices{store: s, resolver: r, clientNets: clientNets, now: now}
 }
 
 // DeviceView is a device with what is known about its catalogue traffic.
@@ -134,6 +138,10 @@ type Me struct {
 	// Pending is true before the first router snapshot, when no address
 	// can be resolved yet.
 	Pending bool
+	// Outside is true when the address is not in the client networks: the
+	// request reached focus from outside the home network (typically the
+	// device does not use the home DNS), so no device can be resolved.
+	Outside bool
 	// Resolved is false when the router does not know the address.
 	Resolved bool
 	Key      domain.DeviceKey
@@ -146,6 +154,10 @@ type Me struct {
 func (d *Devices) WhoAmI(ctx context.Context, user string, ip netip.Addr) (Me, error) {
 	me := Me{User: user, ClientIP: ip}
 	if !ip.IsValid() {
+		return me, nil
+	}
+	if !netdata.InNets(d.clientNets, ip) {
+		me.Outside = true
 		return me, nil
 	}
 	key, host, ok, err := d.resolver.ResolveDevice(ip)
@@ -179,6 +191,9 @@ func (d *Devices) Claim(ctx context.Context, user string, ip netip.Addr, person 
 	me, err := d.WhoAmI(ctx, user, ip)
 	if err != nil {
 		return domain.Device{}, err
+	}
+	if me.Outside {
+		return domain.Device{}, domain.Problems{"client": "this address is outside the home network"}.Err()
 	}
 	if me.Pending {
 		return domain.Device{}, fmt.Errorf("the router has not been read yet: %w", domain.ErrUnavailable)

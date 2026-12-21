@@ -62,6 +62,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- "This device" says plainly when the request came from outside the client
+  networks (the device does not use the home DNS: VPN DNS, browser secure
+  DNS, iCloud Private Relay), instead of reporting the address as missing
+  from the router's leases; claiming from such an address is refused with
+  the same reason.
 - The viewer's address is taken from the trusted proxy's `X-Real-Ip` when
   it sends one: behind a CDN the proxy trusts, focus showed the CDN edge
   (the right-most `X-Forwarded-For` entry) instead of the client.
