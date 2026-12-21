@@ -118,8 +118,8 @@ the agent. focus never changes the router.
    only and the SSH server must not accept client environment variables
    (dropbear never does).
 2. Requirements: `nf_conntrack_acct=1`, flow offloading off, BusyBox with
-   `ls -i -n -L`, `grep -E`, `tail -c`, `head -c`, `mktemp` (all in OpenWrt's
-   default BusyBox). Reads `/proc/net/nf_conntrack`, so it runs as root.
+   `ls -i -n -L`, `grep -E`, `dd` (with seek), `tail -c`, `head -c`, `mktemp`
+   (all in OpenWrt's default BusyBox). Reads `/proc/net/nf_conntrack`, so it runs as root.
 3. Add the server's public key to `/etc/dropbear/authorized_keys` with a
    forced command:
 

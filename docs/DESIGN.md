@@ -278,6 +278,13 @@ Choices the design left open, taken while building shadow mode.
   restart the collector re-reads the last 1 MiB to rebuild the in-memory
   attribution table (lookup flags are idempotent, so this does not double
   count).
+- **The agent's query log read must seek.** BusyBox `tail -c +N` reads the
+  file from the start: on the router with a 436 MB `querylog.json` one
+  snapshot took 2.9 s wall and 1.1 s system CPU, every poll. The agent reads
+  with `dd bs=65536 skip=<offset/65536> | tail -c +<offset%65536+1> | head -c
+  <limit>`, which seeks (0.00 s on the same router) and returns the same
+  bytes; the router tests compare both at offset 0, inside a block, on block
+  boundaries and at EOF, under dash and BusyBox ash.
 - **Agent paths** are fixed in the script; `FOCUS_*` environment overrides
   exist for the tests only (SSH servers must not accept client environment).
 - **Collision rule.** Any non-strong sighting of an address for the same

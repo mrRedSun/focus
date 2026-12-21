@@ -17,7 +17,7 @@ case ${TEST_SHELL:-sh} in
 busybox)
 	# Put BusyBox applets first in PATH so the agent uses them, as on the router.
 	mkdir "$work/bin"
-	for applet in cat date grep head ls mktemp rm tail; do
+	for applet in cat date dd grep head ls mktemp rm tail; do
 		ln -s "$(command -v busybox)" "$work/bin/$applet"
 	done
 	PATH="$work/bin:$PATH"
@@ -236,6 +236,40 @@ cur_len=$(querylog_header current | cut -d' ' -f4)
 # The old file alone fills the cap; the new file waits for the next call.
 [ "$rot_len" -eq "$cap" ] || fail "rotated length $rot_len"
 [ "$cur_len" -eq 0 ] || fail "current length $cur_len"
+
+# part_bytes <part> prints the data bytes of that query log part.
+part_bytes() {
+	ln=$(awk -v p="$1" '$1 == "@@querylog" && $2 == p { print NR; exit }' "$work/out")
+	len=$(querylog_header "$1" | cut -d' ' -f4)
+	start=$(head -n "$ln" "$work/out" | wc -c | tr -d ' ')
+	tail -c "+$((start + 1))" "$work/out" | head -c "$len"
+}
+
+# expect_same_bytes <file> <offset> checks that the agent's current part
+# for <offset> equals the old non-seeking read: tail -c +N | head -c LIMIT.
+expect_same_bytes() {
+	ino=$(inode_of "$1")
+	size=$(size_of "$1")
+	expect_status 0 snapshot "$ino" "$2"
+	left=$((size - $2))
+	limit=$((left < cap ? left : cap))
+	tail -c "+$(($2 + 1))" "$1" | head -c "$limit" >"$work/want"
+	part_bytes current >"$work/got"
+	[ "$(querylog_header current)" = "$ino $size $2 $limit" ] || fail "offset $2: header $(querylog_header current)"
+	cmp -s "$work/want" "$work/got" || fail "offset $2: bytes differ from tail -c +N"
+}
+
+begin "seeking read returns the same bytes as tail -c at block edges"
+# About 200 kB of distinct lines, not a multiple of the 64 KiB block.
+awk 'BEGIN { for (i = 0; i < 2500; i++) printf "{\"n\":%d,\"QH\":\"host-%d.example.com\",\"IP\":\"10.20.0.20\"}\n", i, i * 7 }' >"$work/querylog.json"
+size=$(size_of "$work/querylog.json")
+for off in 0 1 1000 65535 65536 65537 131071 131072 196608 $((size - 1)) "$size"; do
+	[ "$off" -le "$size" ] && expect_same_bytes "$work/querylog.json" "$off"
+done
+
+begin "seeking read honours the cap from a mid-block offset"
+big_querylog "$work/querylog.json"
+expect_same_bytes "$work/querylog.json" $((3 * 65536 + 7))
 
 echo "$tests tests, $failures failures (${TEST_SHELL:-sh})"
 [ "$failures" -eq 0 ]

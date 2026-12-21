@@ -28,6 +28,7 @@ set -eu
 set -f
 
 CAP=8388608
+BLOCK=65536
 LEASES=${FOCUS_LEASES:-/tmp/dhcp.leases}
 ARP=${FOCUS_ARP:-/proc/net/arp}
 CONNTRACK=${FOCUS_CONNTRACK:-/proc/net/nf_conntrack}
@@ -69,12 +70,22 @@ fd3_stat() {
 	SIZE=$6
 }
 
+# read_range <offset> <limit> prints at most <limit> bytes from <offset> of
+# the file open on descriptor 3. dd seeks to the block holding the offset
+# (BusyBox tail -c +N does not seek and would read the whole file, which is
+# hundreds of MB for a long-lived query log); tail trims the rest of the
+# block. dd stops with SIGPIPE once head has enough.
+read_range() {
+	dd bs="$BLOCK" skip=$(($1 / BLOCK)) <&3 2>/dev/null |
+		tail -c "+$(($1 % BLOCK + 1))" | head -c "$2"
+}
+
 # emit_part <part> <inode> <size> <offset> <limit> copies at most <limit>
 # bytes from <offset> of the file open on descriptor 3 into one framed part
 # and adds the copied length to SENT.
 emit_part() {
 	tmp=$(mktemp "${TMPDIR:-/tmp}/focus-agent.XXXXXX")
-	tail -c "+$(($4 + 1))" <&3 | head -c "$5" >"$tmp"
+	read_range "$4" "$5" >"$tmp"
 	# shellcheck disable=SC2046
 	set -- "$1" "$2" "$3" "$4" $(ls -n "$tmp")
 	len=$9
