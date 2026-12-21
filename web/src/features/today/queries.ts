@@ -1,0 +1,17 @@
+import { useQuery } from "@tanstack/react-query";
+import { todayApi } from "./api";
+
+export const todayKeys = {
+  all: ["today"] as const,
+  person: (person: number) => [...todayKeys.all, person] as const,
+};
+
+/** Today's view for a person, refreshed every minute like the collector. */
+export function useToday(person: number | null) {
+  return useQuery({
+    queryKey: todayKeys.person(person ?? 0),
+    queryFn: ({ signal }) => todayApi.get(person ?? 0, signal),
+    enabled: person !== null,
+    refetchInterval: 60_000,
+  });
+}

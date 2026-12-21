@@ -1,0 +1,53 @@
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatBytes } from "@/lib/format";
+import type { HistoryDay } from "../types";
+
+interface Props {
+  groupId: number;
+  days: HistoryDay[];
+}
+
+/** Calibration table: compare "Charged" with Screen Time for the same day. */
+export function HistoryTable({ groupId, days }: Props) {
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Date</TableHead>
+          <TableHead className="text-right" title="Minutes counted against the quota">
+            Charged
+          </TableHead>
+          <TableHead className="text-right" title="Active device-minutes before union and gap bridging">
+            Raw
+          </TableHead>
+          <TableHead className="text-right" title="Minutes in an exempt mode (music, background audio)">
+            Exempt
+          </TableHead>
+          <TableHead className="text-right" title="Device-minutes with ambiguous addresses (not counted)">
+            Ambig.
+          </TableHead>
+          <TableHead className="hidden text-right sm:table-cell">Data</TableHead>
+          <TableHead className="text-right" title="Would-be blocks started this day">
+            Blocks
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {days.map((day) => {
+          const g = day.groups.find((x) => x.group_id === groupId);
+          return (
+            <TableRow key={day.date}>
+              <TableCell className="tabular-nums">{day.date.slice(5)}</TableCell>
+              <TableCell className="text-right font-medium tabular-nums">{g?.charged_min ?? 0}</TableCell>
+              <TableCell className="text-right tabular-nums">{g?.active_device_min ?? 0}</TableCell>
+              <TableCell className="text-right tabular-nums">{g?.exempt_min ?? 0}</TableCell>
+              <TableCell className="text-right tabular-nums">{g?.ambiguous_min ?? 0}</TableCell>
+              <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatBytes(g?.bytes ?? 0)}</TableCell>
+              <TableCell className="text-right tabular-nums">{g?.would_be_blocks ?? 0}</TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
+  );
+}
