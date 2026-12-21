@@ -97,3 +97,13 @@ func eachLine(b []byte, fn func(i int, fields []string)) {
 		fn(i, f)
 	}
 }
+
+// InNets reports whether any prefix contains addr.
+func InNets(nets []netip.Prefix, addr netip.Addr) bool {
+	for _, p := range nets {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
