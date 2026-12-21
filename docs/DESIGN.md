@@ -1,0 +1,261 @@
+# focus — design
+
+A home-network screen-time limiter. It measures how long a person actively
+uses a group of websites (for example "Reddit" or "YouTube") across all of
+their devices, and blocks that group for the person once the quota is used.
+It runs on a small server on the LAN; the home router (OpenWrt) only reports
+data and applies blocks.
+
+Status: design approved by the owner on 2026-12-21. Phase 1 (shadow mode)
+is being built.
+
+## Owner decisions
+
+- Quota model is configurable per group, choosing between:
+  - **daily**: N minutes per day, the day resets at a configurable local time
+    (default 04:00); once used up, the group stays blocked until the reset.
+  - **rolling**: N minutes within any rolling window W; once used up, the
+    group is blocked for a fixed duration B.
+- Websites are organised in **groups**. Each group has its own limit and
+  model. The first groups are "Reddit" and "YouTube".
+- **YouTube Music and background audio do not count.** Watching YouTube on
+  the phone (the YouTube app, m.youtube.com) does count.
+- People ("humans") own devices; all of a person's devices share each
+  group's quota. Minutes are counted once per person, even when two of their
+  devices are active in the same minute. v1 has one person with a phone
+  and a few laptops.
+- **Near-zero impact on the router.** No packet inspection, no NFQUEUE, no
+  per-packet userspace work, no new daemons on the router, no change to the
+  DNS path. All computation happens on the server.
+
+## Facts about the router this design relies on
+
+- OpenWrt 25.12, 4 cores, ~1 GB RAM, BusyBox `ash`, `ucode`; no Python.
+- IPv4 only on the LAN (no IPv6, AAAA answers filtered).
+- Flow offloading is **off** and `nf_conntrack_acct` is **on**, so
+  `/proc/net/nf_conntrack` has accurate per-direction byte counters for
+  every connection (~2–3k entries at home).
+- AdGuard Home on port 53 is the LAN resolver. It writes a JSON-lines query
+  log (`querylog.json`, rotated) with: time `T`, client IP `IP`, question
+  `QH`/`QT`, and the raw DNS answer `Answer` (base64 wire format), plus
+  `Upstream`, `Result`, `Elapsed`, `Cached`.
+- iCloud Private Relay is disabled at the network (AdGuard NXDOMAINs
+  `mask.icloud.com`), so Apple devices use AdGuard.
+- WireGuard peers on the WireGuard subnet resolve through the router too,
+  so a phone or laptop on the VPN is covered away from home.
+- The router config is managed as code elsewhere; router changes for focus
+  are made there, not by this service.
+
+## Architecture
+
+```
+ router (OpenWrt)                         focus server (LXC on the LAN)
+ ┌──────────────────────────┐   ssh, one  ┌──────────────────────────────────┐
+ │ focus-agent (ash script, │  persistent │ collector ─► attribution ─►       │
+ │  forced-command key)     │◄──connection│   activity ─► accounting ─►       │
+ │  snapshot  (read-only)   │   per 60 s  │   policy/enforcement planner      │
+ │  apply     (phase 2)     │             │ SQLite · HTTP API · web dashboard │
+ │ AdGuard Home, nftables   │             │ notifier client (warnings)        │
+ └──────────────────────────┘             └──────────────────────────────────┘
+```
+
+The server holds one SSH connection to the router (ControlMaster-style, so
+there is no handshake per poll). The key on the router is restricted with
+`command="/usr/libexec/focus-agent"`, `no-pty`, `no-port-forwarding`, and the
+agent only accepts its fixed sub-commands.
+
+### Router agent contract
+
+`focus-agent snapshot <querylog-inode> <querylog-offset>` prints one framed
+document (sections separated by marker lines, so the router does no JSON
+encoding):
+
+- `now` — router epoch seconds.
+- `leases` — `/tmp/dhcp.leases` verbatim.
+- `arp` — `/proc/net/arp` verbatim.
+- `conntrack` — lines of `/proc/net/nf_conntrack` whose original source is a
+  LAN/VPN address (filtered with `grep`, no parsing on the router).
+- `querylog` — current file inode and size, then the bytes of
+  `querylog.json` from the given offset (capped at 8 MiB per call). If the
+  inode differs from the one passed in, it starts from offset 0 of the new
+  file and first sends the unread tail of `querylog.json.1`.
+
+`focus-agent apply` (phase 2) reads the full desired block state on stdin
+(see Enforcement). The agent is idempotent. It keeps the state in
+`/tmp/focus/` (tmpfs) and the AdGuard rule file in
+`/opt/adguardhome/userfilters/focus.txt` (AdGuard Home 1.0.1 only loads
+local filter files matching `safe_fs_patterns`); the agent's boot hook
+empties that file, so a router reboot clears every block (fails open).
+
+Cost estimate per poll: reading ~2.5k conntrack lines, a few hundred KB of
+query log at most, one `grep`. Expected well under 0.1 % of one core.
+
+## Detection
+
+### 1. Domain catalogue
+
+Each group lists domain suffixes with a **class**:
+
+- `strong` — the addresses these names resolve to serve (almost) only this
+  service. Bytes to them count as usage. Examples: `googlevideo.com`
+  (YouTube media), `reddit.com`, `redd.it`, `redditmedia.com`,
+  `redditstatic.com`, `reddit.map.fastly.net`.
+- `shared` — names on shared front-ends (Google's front-end servers also
+  serve Gmail and Search). Their lookups are presence signals only; bytes to
+  their addresses are never counted. Examples: `youtube.com`, `m.youtube.com`,
+  `youtu.be`, `ytimg.com`, `youtubei.googleapis.com`,
+  `youtube-nocookie.com`.
+- `exempt-marker` — names whose recent lookup marks the device as using an
+  exempt mode. Example: `music.youtube.com` (YouTube Music).
+
+CNAME chains in answers are followed, so `www.reddit.com` → 
+`reddit.map.fastly.net` → A records are all attributed to Reddit.
+
+### 2. Address attribution (per device)
+
+From each new query-log line: decode the answer; for every A record whose
+question or CNAME chain matches a catalogue domain, record
+`(client IP, address) → (group, class, expires)`. Expiry is
+`max(TTL, 15 min)` after the last time the address was seen for that client,
+because connections outlive DNS TTLs.
+
+**Collision rule:** if the same client resolved the same address for a
+domain outside the catalogue within the same window (common on Fastly),
+that address is marked ambiguous for that client and its bytes are not
+counted. Collisions are counted and shown on the dashboard so the
+catalogue can be tuned.
+
+### 3. Byte accounting
+
+Each poll parses the conntrack lines (`src`, `dst`, `sport`, `dport`,
+`proto`, reply-direction `bytes`). A flow is keyed by its 5-tuple plus the
+conntrack entry's identity (the tuple is enough in practice; a tuple seen with
+fewer bytes than last time is treated as a new flow). The delta of reply bytes
+(downloaded by the device) since the previous poll is charged to the
+`(device, group)` whose strong address the flow targets. Flows that existed
+and ended between two polls are missed; the dashboard shows the miss estimate
+(new flows seen per poll) so the poll interval can be tuned (default 60 s,
+allowed 20–120 s).
+
+### 4. Active minutes
+
+A device-minute is **active** for a group when, in that minute:
+
+- downloaded strong-class bytes ≥ `active_bytes_per_min` (group setting,
+  initial default 300 KB), **and**
+- the device is not in an exempt mode (below).
+
+Exempt mode (YouTube Music / background audio), evaluated per device-minute:
+
+- an `exempt-marker` name was looked up by the device within
+  `exempt_marker_window` (default 10 min), **and** no non-exempt `shared`
+  presence name (`www.youtube.com`, `m.youtube.com`, `youtubei.googleapis.com`
+  …) was looked up in the same minute; **or**
+- the minute's strong bytes are inside the audio band
+  (`audio_max_bytes_per_min`, initial 2 MB) **and** no shared-class lookup
+  for the group happened in the last `foreground_window` (default 3 min).
+  Video in the foreground keeps looking up thumbnails and API names, audio in
+  the background does not.
+
+Both thresholds are calibrated in shadow mode; the rule set is data, not
+code, so it can be tuned per group.
+
+### 5. Sessions and person-minutes
+
+- Per person and group, a minute is active if any of the person's devices
+  is active (union, not sum).
+- **Gap bridging:** a gap of up to `gap_bridge_min` inactive minutes
+  (default 2) between two active minutes is charged too (reading a long
+  thread, a short pause). Longer gaps end the session and are not charged.
+- Charged minutes are stored per `(person, group, minute)`; quota usage is a
+  count over that table.
+
+### 6. Calibration (shadow mode)
+
+Phase 1 never blocks. The dashboard shows per day and per group: charged
+minutes, raw active device-minutes, bytes, exempt minutes, ambiguous
+addresses, and unassigned devices that hit catalogue domains. The owner
+compares daily totals with the devices' own Screen Time numbers; target
+error ≤ 10 % before blocking is enabled. A replay command recomputes past
+days from the stored raw per-minute data after a threshold change.
+
+## Quotas
+
+Per group (with an optional per-person override later):
+
+- `model: daily` — `limit_min`, `reset_at` (local time, default 04:00,
+  timezone configured). Blocked from the moment usage reaches the limit until
+  the next reset.
+- `model: rolling` — `limit_min`, `window_min`, `block_min`. Usage is the
+  charged minutes inside the last `window_min`. When it reaches the limit,
+  the group is blocked for `block_min`. When the block ends, the minutes
+  that caused it no longer count (the window restarts at the block's end) so
+  the person does not get re-blocked immediately.
+- Warnings through the server notifier at configurable thresholds (default
+  5 min left and when a block starts).
+
+## Enforcement (phase 2)
+
+The server computes the full desired state every poll and sends it to
+`focus-agent apply` only when it changed. State is a list of
+`(client IP, group, expires_epoch, domains[], strong addresses[])`.
+
+The agent:
+
+1. Writes a DNS rule file for AdGuard (`||domain^$client=IP` per entry),
+   which AdGuard loads as a local-file filter list, and asks AdGuard to
+   refresh it (local API call; the credential lives in a root-only file on
+   the router).
+2. Updates an nft set in its own table `inet focus`:
+   `client . address` elements with `timeout` = time left. One rule in a
+   forward hook rejects **new** connections matching the set (TCP reset,
+   ICMP for UDP/QUIC). With no blocks active the set is empty.
+3. Deletes existing conntrack entries for newly blocked `client . address`
+   pairs, so an app that is already open stops at once (needs the upstream
+   `conntrack` package).
+4. A router cron entry every minute prunes expired DNS rules locally, so
+   blocks end on time even if the server is down. A reboot clears all
+   blocks.
+
+Only strong addresses go into the nft set (shared Google front-end
+addresses are never blocked by address); shared names are blocked by DNS
+only.
+
+## Devices and people
+
+- Devices are identified by MAC; the IP is resolved from leases/ARP each
+  poll. WireGuard peers are identified by their fixed tunnel IP.
+- "This is my device": opening the dashboard from a device shows its MAC
+  (from the client IP Traefik forwards) and lets the person claim it.
+- The dashboard lists unassigned devices with catalogue traffic, which
+  catches a new or rotated private Wi-Fi address.
+- Known gaps (documented, not solved): mobile data without the VPN; the
+  guest Wi-Fi gives a phone a different private MAC (it can be claimed as
+  another device); a browser configured with its own DoH provider bypasses
+  AdGuard.
+
+## Server
+
+- Go service, SQLite, layered: transport (HTTP handlers, DTOs) → services
+  (collector, attribution, activity, accounting, policy, enforcement
+  planner) → repositories. The router link is an interface with a fake for
+  tests; all detection logic is pure and table-tested with recorded
+  fixtures.
+- Web dashboard: React + TypeScript + shadcn/ui, feature folders, typed API
+  module, React Query hooks.
+- Auth: the dashboard sits behind the reverse proxy's forward-auth; the
+  service trusts the identity and client-IP headers only from the
+  configured proxy addresses.
+- Raw per-minute data is kept 30 days, charged minutes 1 year.
+- Health endpoint for monitoring (`/healthz`, `/readyz` incl. last
+  successful poll age).
+- Ships as a container image built only by GitHub Actions.
+
+## Phases
+
+1. Shadow mode: router `snapshot`, collector, attribution, activity,
+   accounting, quotas evaluated but not enforced, dashboard, device claim.
+2. Calibration week with Screen Time comparison; tune catalogue/thresholds.
+3. Enforcement: router `apply`, AdGuard local filter, nft table, conntrack
+   kill, warnings, override for the owner (end a block early from the
+   dashboard; logged).
