@@ -28,7 +28,7 @@ describe("DevicesPage", () => {
       "GET /api/devices": devices,
       "GET /api/people": [{ id: 1, name: "Alex" }],
       "GET /api/groups": [{ id: 2, name: "YouTube", domains: [], detection: {}, quota: {} }],
-      "GET /api/me": { user: "alex", client_ip: "", timezone: "UTC", pending: false, resolved: false, device: null },
+      "GET /api/me": { user: "alex", client_ip: "", timezone: "UTC", pending: false, outside: false, resolved: false, device: null },
       "PUT /api/devices/1/ignored": { ...devices[0], ignored: true },
     });
     renderWithProviders(<DevicesPage />);

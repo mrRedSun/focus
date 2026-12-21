@@ -22,8 +22,10 @@ type bucket struct {
 
 type bucketData struct {
 	bytes, ambiguousBytes int64
-	ambiguousAddrs        int
-	shared, marker        bool
+	// sharedBytes is the part of bytes attributed through the shared table.
+	sharedBytes    int64
+	ambiguousAddrs int
+	shared, marker bool
 }
 
 // pollState is the work of one poll, before devices are resolved.
@@ -37,6 +39,9 @@ type pollState struct {
 	parseErrors int
 	// backfilled is the bytes charged this poll from pending flows.
 	backfilled int64
+	// sharedBytes is the strong bytes attributed this poll through the
+	// shared address table.
+	sharedBytes int64
 }
 
 func newPollState(groups []domain.Group, s Settings, n netdata.Neighbors) *pollState {
@@ -57,9 +62,11 @@ func (p *pollState) at(ip netip.Addr, g domain.GroupID, m domain.Minute) *bucket
 	return b
 }
 
-// ingestQuerylog feeds answers to the attribution table and records
-// shared and exempt-marker lookups as presence signals.
-func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker) {
+// ingestQuerylog feeds answers to the per-client attribution table and the
+// shared address table, and records shared and exempt-marker lookups as
+// presence signals. Answers AdGuard filtered are not address facts, so the
+// shared table skips them.
+func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker, shared *attribution.SharedTable) {
 	for _, line := range lines {
 		e, err := querylog.Parse(line)
 		if errors.Is(err, querylog.ErrSkip) {
@@ -78,6 +85,9 @@ func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker) {
 			match = &m
 		}
 		attr.Observe(e.Client, e.Time, match, e.Addresses)
+		if !e.Filtered {
+			shared.Observe(e.Time, match, e.Addresses)
+		}
 		if !matched {
 			continue
 		}
@@ -103,7 +113,10 @@ func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker) {
 // The bytes of a flow that is still Unknown wait in pending for up to the
 // backfill window. When a late query-log answer attributes the flow (live or
 // already gone from conntrack), they are charged to their original minutes.
-func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tracker[attribution.Result], attr *attribution.Tracker, pending *pendingFlows) flows.Update[attribution.Result] {
+//
+// shared is the fallback for flows the device's own answers leave Unknown;
+// nil turns the fallback off.
+func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tracker[attribution.Result], attr *attribution.Tracker, shared *attribution.SharedTable, pending *pendingFlows) flows.Update[attribution.Result] {
 	current := make([]netdata.Flow, 0, len(all))
 	for _, f := range all {
 		if netdata.InNets(p.settings.ClientNets, f.Key.Src) && !netdata.InNets(p.settings.LocalNets, f.Key.Dst) {
@@ -119,7 +132,7 @@ func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tra
 		if f, ok := pending.flows[d.Key]; ok {
 			at = f.firstSeen
 		}
-		res := attribution.Stick(d.Label, attr.Lookup(d.Key.Src, d.Key.Dst, at))
+		res := classify(d.Label, d.Key, at, attr, shared)
 		shares := flows.Spread(d.Bytes, u.Since, now)
 		if res.Status == attribution.Unknown {
 			pending.add(d.Key, now, shares)
@@ -137,7 +150,7 @@ func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tra
 		if touched[k] {
 			continue
 		}
-		res := attr.Lookup(k.Src, k.Dst, f.firstSeen)
+		res := classify(attribution.Result{}, k, f.firstSeen, attr, shared)
 		if res.Status == attribution.Unknown {
 			continue
 		}
@@ -151,6 +164,17 @@ func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tra
 	return u
 }
 
+// classify merges a flow's remembered classification with a lookup at at:
+// the device's own answers first, then the shared table when they leave the
+// flow Unknown (see attribution.Stick for which result wins).
+func classify(memo attribution.Result, key netdata.FlowKey, at time.Time, attr *attribution.Tracker, shared *attribution.SharedTable) attribution.Result {
+	now := attr.Lookup(key.Src, key.Dst, at)
+	if now.Status == attribution.Unknown && shared != nil {
+		now = shared.Lookup(key.Dst, at)
+	}
+	return attribution.Stick(memo, now)
+}
+
 // charge adds a flow's bytes per minute to its group(s) and returns the
 // bytes charged.
 func (p *pollState) charge(key netdata.FlowKey, res attribution.Result, shares []flows.MinuteBytes) int64 {
@@ -159,7 +183,12 @@ func (p *pollState) charge(key netdata.FlowKey, res attribution.Result, shares [
 		total += int64(share.Bytes)
 		switch res.Status {
 		case attribution.Strong:
-			p.at(key.Src, res.Groups[0], share.Minute).bytes += int64(share.Bytes)
+			b := p.at(key.Src, res.Groups[0], share.Minute)
+			b.bytes += int64(share.Bytes)
+			if res.Source == attribution.SourceShared {
+				b.sharedBytes += int64(share.Bytes)
+				p.sharedBytes += int64(share.Bytes)
+			}
 		case attribution.Ambiguous:
 			for _, g := range res.Groups {
 				p.at(key.Src, g, share.Minute).ambiguousBytes += int64(share.Bytes)
@@ -205,7 +234,7 @@ func (p *pollState) result(now time.Time) ([]domain.DeviceSighting, []domain.Usa
 		}
 		usage = append(usage, domain.UsageDelta{
 			Device: key, Group: k.group, Minute: k.minute,
-			Bytes: b.bytes, AmbiguousBytes: b.ambiguousBytes, AmbiguousAddrs: b.ambiguousAddrs,
+			Bytes: b.bytes, AmbiguousBytes: b.ambiguousBytes, AmbiguousAddrs: b.ambiguousAddrs, SharedBytes: b.sharedBytes,
 			SharedLookup: b.shared, MarkerLookup: b.marker,
 		})
 	}

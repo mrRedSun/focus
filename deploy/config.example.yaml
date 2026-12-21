@@ -34,7 +34,7 @@ networks:
   local: [192.168.1.1/32]
 
 proxy:
-  # Only these peers may assert Remote-User and X-Forwarded-For
+  # Only these peers may assert Remote-User, X-Real-Ip and X-Forwarded-For
   # (the reverse proxy running forward-auth).
   trusted_cidrs: [172.16.0.0/12]
 
@@ -51,6 +51,18 @@ attribution:
   # At most this many unattributed flows wait for a late answer; drops are
   # shown on the Collector page.
   backfill_max_flows: 20000
+  # Shared address table: address -> group facts learned from every
+  # client's DNS answers (never which device asked). A flow the device did
+  # not look up itself (work VPN DNS, a browser with its own DoH) counts for a
+  # group when its address only ever answered that group's strong names.
+  # false keeps attribution per device only; the table is still learned.
+  shared_fallback: true
+  # How long a sighting counts and is kept (1h to 720h).
+  shared_retention: 336h
+  # Strong sightings an address needs before it is used.
+  shared_min_sightings: 2
+  # At most this many addresses; drops are shown on the Collector page.
+  shared_max_entries: 200000
 
 notifier:
   # Reserved for warnings in phase 3; not used in shadow mode.

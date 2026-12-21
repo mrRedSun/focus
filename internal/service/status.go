@@ -6,31 +6,44 @@ import (
 	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/store"
 )
 
 // StatusStore is the persistence the status service needs.
 type StatusStore interface {
 	CollectorStatus(ctx context.Context) (domain.CollectorStatus, error)
+	SharedSummary(ctx context.Context) ([]store.SharedGroupStat, error)
 	Ping(ctx context.Context) error
 }
 
 // Status reports collector health.
 type Status struct {
 	store    StatusStore
-	interval time.Duration
+	settings StatusSettings
 	now      func() time.Time
 }
 
+// StatusSettings is the configuration the status view reports.
+type StatusSettings struct {
+	PollInterval time.Duration
+	// SharedFallback says whether flows are attributed through the shared
+	// address table.
+	SharedFallback bool
+}
+
 // NewStatus returns the status service.
-func NewStatus(s StatusStore, pollInterval time.Duration, now func() time.Time) *Status {
-	return &Status{store: s, interval: pollInterval, now: now}
+func NewStatus(s StatusStore, settings StatusSettings, now func() time.Time) *Status {
+	return &Status{store: s, settings: settings, now: now}
 }
 
 // CollectorView is the collector status with derived readiness.
 type CollectorView struct {
 	domain.CollectorStatus
-	PollInterval time.Duration
-	Ready        bool
+	PollInterval   time.Duration
+	Ready          bool
+	SharedFallback bool
+	// SharedGroups are the shared address table's counts per group.
+	SharedGroups []store.SharedGroupStat
 }
 
 // Collector returns the collector status.
@@ -39,7 +52,14 @@ func (s *Status) Collector(ctx context.Context) (CollectorView, error) {
 	if err != nil {
 		return CollectorView{}, err
 	}
-	return CollectorView{CollectorStatus: st, PollInterval: s.interval, Ready: s.fresh(st)}, nil
+	groups, err := s.store.SharedSummary(ctx)
+	if err != nil {
+		return CollectorView{}, err
+	}
+	return CollectorView{
+		CollectorStatus: st, PollInterval: s.settings.PollInterval, Ready: s.fresh(st),
+		SharedFallback: s.settings.SharedFallback, SharedGroups: groups,
+	}, nil
 }
 
 // Ready returns nil when the database answers and the last successful
@@ -62,5 +82,5 @@ func (s *Status) Ready(ctx context.Context) error {
 }
 
 func (s *Status) fresh(st domain.CollectorStatus) bool {
-	return !st.LastSuccessAt.IsZero() && s.now().Sub(st.LastSuccessAt) < 3*s.interval
+	return !st.LastSuccessAt.IsZero() && s.now().Sub(st.LastSuccessAt) < 3*s.settings.PollInterval
 }

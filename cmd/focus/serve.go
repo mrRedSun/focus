@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mrRedSun/focus/internal/attribution"
 	"github.com/mrRedSun/focus/internal/catalogue"
 	"github.com/mrRedSun/focus/internal/collector"
 	"github.com/mrRedSun/focus/internal/config"
@@ -58,15 +59,19 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		AddressHold:      cfg.AddressHold,
 		BackfillWindow:   cfg.BackfillWindow,
 		BackfillMaxFlows: cfg.BackfillMaxFlows,
+		SharedFallback:   cfg.Shared.Fallback,
+		Shared: attribution.SharedSettings{
+			Retention: cfg.Shared.Retention, MinSightings: cfg.Shared.MinSightings, MaxEntries: cfg.Shared.MaxEntries,
+		},
 	}, log.With("component", "collector"))
 
 	now := time.Now
 	handler := httpapi.New(httpapi.Services{
 		People:    service.NewPeople(st, now),
-		Devices:   service.NewDevices(st, col, now),
+		Devices:   service.NewDevices(st, col, cfg.ClientNets, now),
 		Groups:    service.NewGroups(st, now),
 		Dashboard: service.NewDashboard(st, led, cfg.Location, now),
-		Status:    service.NewStatus(st, cfg.PollInterval, now),
+		Status:    service.NewStatus(st, service.StatusSettings{PollInterval: cfg.PollInterval, SharedFallback: cfg.Shared.Fallback}, now),
 	}, httpapi.Options{TrustedProxies: cfg.TrustedProxies, Timezone: cfg.Location.String(), UI: webui.Handler()})
 
 	srv := &http.Server{

@@ -178,6 +178,8 @@ func TestStick(t *testing.T) {
 	reddit := Result{Status: Strong, Groups: []domain.GroupID{1}}
 	youtube := Result{Status: Strong, Groups: []domain.GroupID{2}}
 	ambReddit := Result{Status: Ambiguous, Groups: []domain.GroupID{1}}
+	sharedReddit := Result{Status: Strong, Groups: []domain.GroupID{1}, Source: SourceShared}
+	sharedAmb := Result{Status: Ambiguous, Groups: []domain.GroupID{1}, Source: SourceShared}
 	tests := []struct {
 		name      string
 		memo, now Result
@@ -192,11 +194,19 @@ func TestStick(t *testing.T) {
 		{"a second group makes it ambiguous", reddit, youtube, Result{Status: Ambiguous, Groups: []domain.GroupID{1, 2}}},
 		{"ambiguous never turns strong", ambReddit, reddit, ambReddit},
 		{"ambiguous stays after expiry", ambReddit, unknown, ambReddit},
+		{"shared result classifies an unknown flow", unknown, sharedReddit, sharedReddit},
+		{"shared ambiguous never classifies an unknown flow", unknown, sharedAmb, unknown},
+		{"shared ambiguous turns a shared strong flow ambiguous", sharedReddit, sharedAmb, sharedAmb},
+		{"client result replaces a shared one", sharedReddit, youtube, youtube},
+		{"client ambiguous replaces shared strong", sharedReddit, ambReddit, ambReddit},
+		{"shared result never replaces a client one", reddit, Result{Status: Strong, Groups: []domain.GroupID{2}, Source: SourceShared}, reddit},
+		{"shared ambiguous never touches a client strong flow", reddit, sharedAmb, reddit},
+		{"shared strong stays after expiry", sharedReddit, unknown, sharedReddit},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := Stick(tt.memo, tt.now)
-			if got.Status != tt.want.Status || !slices.Equal(got.Groups, tt.want.Groups) {
+			if got.Status != tt.want.Status || !slices.Equal(got.Groups, tt.want.Groups) || got.Source != tt.want.Source {
 				t.Fatalf("Stick = %+v, want %+v", got, tt.want)
 			}
 		})

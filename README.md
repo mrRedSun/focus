@@ -30,7 +30,12 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
    domain marks `(client, address)` as belonging to a group for
    `max(TTL, 15 min)`. If the same client also resolved the address for a
    name outside the catalogue (or a shared front-end name), the address is
-   *ambiguous* and its bytes are not counted.
+   *ambiguous* and its bytes are not counted. A shared address table,
+   learned from every client's answers and kept for
+   `attribution.shared_retention` (14 days), is the fallback for flows the
+   device never looked up itself (VPN DNS, a browser with its own DoH): an
+   address that only ever answered one group's strong names, at least
+   `attribution.shared_min_sightings` times, counts for that group.
 3. **Bytes.** Download (reply-direction) byte deltas per conntrack flow are
    charged to the device and group of the strong address the flow targets,
    spread over the minutes since the previous poll. Flows to local
@@ -53,6 +58,8 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
 person, from the moment they are assigned. Unassigned devices keep only
 their identity, last sighting and the last time they used each group (for
 the Devices page and claiming); ignored devices keep only their identity.
+The shared address table stores address → group facts only (when an address
+answered which group's names, how often), never which device looked it up.
 
 Raw per-minute data is kept 30 days and charged minutes and would-be blocks
 one year. The **replay** command recomputes past days after a threshold or
@@ -97,10 +104,14 @@ message naming the field.
 | `networks.clients` | `FOCUS_CLIENT_CIDRS` | required | Comma-separated in the environment |
 | `networks.wireguard` | `FOCUS_WIREGUARD_CIDRS` | none | Peers identified by tunnel IP |
 | `networks.local` | `FOCUS_LOCAL_CIDRS` | none | Extra destinations that never leave the network (e.g. the router address); flows to them and to the client networks are ignored |
-| `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Forwarded-For` |
+| `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Real-Ip` / `X-Forwarded-For` |
 | `attribution.min_hold` | `FOCUS_ATTRIBUTION_MIN_HOLD` | `15m` | 1 min to 2 h |
 | `attribution.backfill_window` | `FOCUS_BACKFILL_WINDOW` | `15m` | 0 (off) to 20 min; how long an unattributed flow's bytes wait for a late DNS answer. Must stay below the 60 min recompute window |
 | `attribution.backfill_max_flows` | `FOCUS_BACKFILL_MAX_FLOWS` | `20000` | 100 to 1 000 000 flows waiting for an answer; drops are on the Collector page |
+| `attribution.shared_fallback` | `FOCUS_SHARED_FALLBACK` | `true` | Attribute flows without the device's own DNS answer through the shared address table. `false` keeps attribution per device only (the table is still learned and shown) |
+| `attribution.shared_retention` | `FOCUS_SHARED_RETENTION` | `336h` | 1 h to 720 h (30 days); how long a sighting counts and is kept |
+| `attribution.shared_min_sightings` | `FOCUS_SHARED_MIN_SIGHTINGS` | `2` | 1 to 1000 strong sightings before an address is used |
+| `attribution.shared_max_entries` | `FOCUS_SHARED_MAX_ENTRIES` | `200000` | 1000 to 2 000 000 addresses; drops are on the Collector page |
 | `notifier.url` | `FOCUS_NOTIFIER_URL` | empty | Reserved for phase 3; unused |
 | (flag `-config`) | `FOCUS_CONFIG` | none | Path of the YAML file |
 
@@ -111,11 +122,15 @@ from the design.
 ### Authentication
 
 The dashboard runs behind a reverse proxy with forward-auth. focus trusts
-`Remote-User` and `X-Forwarded-For` only when the TCP peer is inside
-`proxy.trusted_cidrs`; every other request to the API or dashboard gets 401.
-`/healthz` and `/readyz` stay open. The client address is the right-most
-`X-Forwarded-For` entry that is not a trusted proxy; it powers "this is my
-device" (address → MAC via the latest leases and ARP table). Writes require
+`Remote-User`, `X-Real-Ip` and `X-Forwarded-For` only when the TCP peer is
+inside `proxy.trusted_cidrs`; every other request to the API or dashboard
+gets 401. `/healthz` and `/readyz` stay open. The client address is the one
+the proxy determined, `X-Real-Ip` (so a proxy that trusts a CDN's forwarded
+headers reports the real client, not the CDN edge); without it, the
+right-most `X-Forwarded-For` entry that is not a trusted proxy. The proxy must
+set `X-Real-Ip` itself (Traefik does) rather than pass a client's value
+through. The client address powers "this is my device" (address → MAC via
+the latest leases and ARP table). Writes require
 `Content-Type: application/json` and are refused when the browser marks them
 cross-site.
 
@@ -233,8 +248,10 @@ From the design, not solved in phase 1:
 - Mobile data without the VPN is invisible.
 - The guest Wi-Fi gives a phone a different private MAC; claim it as another
   device.
-- A browser with its own DoH provider bypasses AdGuard, so its traffic is not
-  attributed.
+- A browser with its own DoH provider (or a VPN's DNS) bypasses AdGuard; its
+  traffic counts only through the shared address table, i.e. when other
+  devices resolved the same addresses and they are exclusive to one group.
+  History shows how much of each day came from the shared list.
 - Flows that start and end between two polls are missed (watch "new flows"
   on the Collector page and shorten the interval if needed).
 - Shared front-end addresses (Google) never count bytes; YouTube relies on

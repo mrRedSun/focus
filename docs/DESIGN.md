@@ -125,6 +125,41 @@ that address is marked ambiguous for that client and its bytes are not
 counted. Collisions are counted and shown on the dashboard so the
 catalogue can be tuned.
 
+### 2b. Shared address table (fallback)
+
+Per-device attribution misses devices whose DNS does not go through AdGuard
+(a work laptop's VPN DNS, a browser with its own DoH): their flows go
+direct to the same addresses, but the device never looked them up. A shared,
+long-lived address table fills the gap, and later feeds address-based
+blocking (phase 3).
+
+- **Learned from every client's answers**, including unassigned and ignored
+  devices (answers AdGuard filtered are skipped). The table holds only
+  address → group facts and **never records which device looked an address
+  up**; for addresses outside the catalogue it keeps only the address and
+  the last time it answered such a name (no name).
+- Per address and group: first seen, last seen and a sighting count; only
+  strong-class names add group sightings. Per address: the last time it
+  answered a name outside the catalogue or an exempt-marker name ("other"),
+  and the last time it answered a shared-class name of any group.
+- An address is **exclusive** for group G when, within
+  `attribution.shared_retention` (default 14 days) of the flow, it has a G
+  sighting, at least `attribution.shared_min_sightings` (default 2) G
+  sightings, no sighting for another group and no other or shared-class
+  sighting. Otherwise it is **ambiguous** (if it has any strong sighting) or
+  unknown.
+- **Fallback:** a flow whose per-device lookup is Unknown is looked up in
+  the shared table at the same time the per-device lookup used (now, or a
+  pending flow's first-seen time), when `attribution.shared_fallback` is on
+  (default). Only exclusive addresses classify a flow. The result carries
+  its source (client or shared); the device's own result always wins.
+- Bytes attributed this way are strong bytes like any other, and are also
+  stored per minute as `shared_bytes` (a subset of `bytes`) so calibration
+  can tell them apart.
+- The table is kept in SQLite, written once per poll in the poll
+  transaction (only changed addresses), pruned by the retention and bounded
+  by `attribution.shared_max_entries` (default 200 000, drops counted).
+
 ### 3. Byte accounting
 
 Each poll parses the conntrack lines (`src`, `dst`, `sport`, `dport`,
@@ -253,7 +288,8 @@ only.
 - Known gaps (documented, not solved): mobile data without the VPN; the
   guest Wi-Fi gives a phone a different private MAC (it can be claimed as
   another device); a browser configured with its own DoH provider bypasses
-  AdGuard.
+  AdGuard (its traffic counts only through the shared address table, when
+  another device resolved the same exclusive addresses).
 
 ## Server
 
@@ -376,6 +412,58 @@ Choices the design left open, taken while building shadow mode.
   LAN-to-LAN) or in `networks.local`. They are most new conntrack entries
   per poll and can never be catalogue traffic; they no longer count as
   flows or new flows.
+- **Shared address table** (added after phase 1 shipped, approved by the
+  owner on 2026-12-21; see "Shared address table"):
+  - *Sightings are distinct seconds.* Times are kept to the second, and a
+    strong sighting adds to the count only when it is newer than the
+    group's last sighting. Re-reading query-log lines (the 1 MiB rewind
+    after a restart, a failed poll) therefore never inflates the count; an
+    out-of-order older line only moves first seen back.
+  - *Only exclusive results classify a flow.* A shared ambiguous result
+    leaves an Unknown flow Unknown: the device did not resolve the address,
+    so its bytes are neither counted nor recorded as the device's own
+    collision (per-device ambiguous numbers keep their meaning), and they
+    can still be backfilled by a late answer of the device's own. A shared
+    ambiguous result can only turn a flow that was shared-strong ambiguous
+    (the collision rule).
+  - *Client beats shared.* In `attribution.Stick`, a client result replaces
+    a shared classification and is never replaced by one; within one
+    source the existing rules hold (first known result sticks, strong can
+    only turn ambiguous).
+  - *Exempt-marker names count as "other"*, like the per-device collision
+    rule: they are not strong, and `music.youtube.com` shares Google's front
+    ends.
+  - *Catalogue edits.* When a group's set of strong suffixes changes between
+    two polls, the table forgets that group's sightings (they were learned
+    from names that no longer belong to it) and relearns them. Threshold and
+    quota edits keep the table. An edit followed by a restart before the
+    next poll is not noticed; the outside/shared sightings of the moved name
+    then make the address ambiguous at its next lookup anyway.
+  - *Learned even with the fallback off.* `shared_fallback: false` only
+    stops flows from using the table (attribution is exactly as before); the
+    table is still learned and shown on the Collector page, so it can be
+    judged before turning the fallback on, and phase 3 can use it.
+  - *Visibility.* History shows per day and group the share of bytes from
+    the shared list and the active device-minutes that had shared bytes.
+    The Collector page shows the table size, exclusive and ambiguous
+    addresses per group (an address below the minimum sightings counts as
+    ambiguous), drops, and bytes attributed through the list since start;
+    per-group counts are written by every poll.
+  - *Write volume.* Only addresses changed in a poll are written (a few
+    hundred at home); pruning and the summary walk the in-memory table once
+    per poll each.
+- **Client address from the proxy.** The viewer's address is the trusted
+  proxy's `X-Real-Ip`, then the right-most untrusted `X-Forwarded-For`
+  entry. Found live: when the proxy trusts a CDN's forwarded headers, the
+  right-most `X-Forwarded-For` entry is the CDN edge while `X-Real-Ip` is the
+  client the proxy determined. An `X-Real-Ip` that is itself a trusted proxy
+  falls back to `X-Forwarded-For`; an unparsable or repeated one makes the
+  address unknown.
+- **Viewers outside the home network.** When the viewer's address is not in
+  `networks.clients`, the request reached focus from outside (the device does
+  not use the home DNS, so the dashboard name resolved to the public
+  address). `/api/me` reports `outside` without asking the router, "This
+  device" says so and points to the device list, and a claim is refused.
 - **Toolchain.** `go 1.26.5` (newest installed) with `toolchain go1.26.12`,
   because govulncheck reports standard-library vulnerabilities fixed after
   1.26.5. The dashboard uses TypeScript 6.0 because typescript-eslint does not

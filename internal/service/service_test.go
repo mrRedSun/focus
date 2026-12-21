@@ -43,15 +43,16 @@ func (f fakeResolver) ResolveDevice(ip netip.Addr) (domain.DeviceKey, string, bo
 }
 
 var (
-	phoneIP  = netip.MustParseAddr("10.20.0.20")
-	phoneKey = domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
+	clientNets = []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}
+	phoneIP    = netip.MustParseAddr("10.20.0.20")
+	phoneKey   = domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
 )
 
 func TestClaimThisDevice(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	alex, _ := NewPeople(s, clock).Create(ctx, " Alex ")
-	devs := NewDevices(s, fakeResolver{keys: map[netip.Addr]domain.DeviceKey{phoneIP: phoneKey}}, clock)
+	devs := NewDevices(s, fakeResolver{keys: map[netip.Addr]domain.DeviceKey{phoneIP: phoneKey}}, clientNets, clock)
 
 	me, err := devs.WhoAmI(ctx, "alex", phoneIP)
 	if err != nil || !me.Resolved || me.Key != phoneKey || me.Device != nil {
@@ -75,10 +76,25 @@ func TestClaimThisDevice(t *testing.T) {
 	if _, err := devs.Claim(ctx, "alex", phoneIP, 999, ""); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("unknown person: %v", err)
 	}
-	if me, err := devs.WhoAmI(ctx, "alex", netip.Addr{}); err != nil || me.Resolved {
+	if me, err := devs.WhoAmI(ctx, "alex", netip.Addr{}); err != nil || me.Resolved || me.Outside {
 		t.Fatalf("no client address: %+v %v", me, err)
 	}
-	waiting := NewDevices(s, fakeResolver{err: collector.ErrNoSnapshot}, clock)
+	// A LAN address the router does not know is not "outside".
+	if me, err := devs.WhoAmI(ctx, "alex", netip.MustParseAddr("10.20.0.99")); err != nil || me.Resolved || me.Outside {
+		t.Fatalf("unknown LAN address: %+v %v", me, err)
+	}
+	// From outside the client networks (the home WAN address through the
+	// proxy) no device can be resolved, even before the first snapshot.
+	wan := netip.MustParseAddr("198.51.100.7")
+	if me, err := devs.WhoAmI(ctx, "alex", wan); err != nil || !me.Outside || me.Resolved || me.Pending {
+		t.Fatalf("outside address: %+v %v", me, err)
+	}
+	_, err = devs.Claim(ctx, "alex", wan, alex.ID, "")
+	var verr *domain.ValidationError
+	if !errors.As(err, &verr) || verr.Fields["client"] != "this address is outside the home network" {
+		t.Fatalf("claim from outside: %v", err)
+	}
+	waiting := NewDevices(s, fakeResolver{err: collector.ErrNoSnapshot}, clientNets, clock)
 	if me, err := waiting.WhoAmI(ctx, "alex", phoneIP); err != nil || !me.Pending || me.Resolved {
 		t.Fatalf("who am I before the first snapshot: %+v %v", me, err)
 	}
@@ -90,7 +106,7 @@ func TestClaimThisDevice(t *testing.T) {
 func TestDeviceUpdateAndList(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
-	devs := NewDevices(s, fakeResolver{}, clock)
+	devs := NewDevices(s, fakeResolver{}, clientNets, clock)
 	alex, _ := s.CreatePerson(ctx, "Alex", t0)
 	groups, _ := s.ListGroups(ctx)
 	m := domain.MinuteOf(t0)
@@ -206,7 +222,7 @@ func TestStatusReadiness(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	now := t0
-	st := NewStatus(s, time.Minute, func() time.Time { return now })
+	st := NewStatus(s, StatusSettings{PollInterval: time.Minute}, func() time.Time { return now })
 	if err := st.Ready(ctx); err == nil {
 		t.Fatal("ready before any poll")
 	}
@@ -222,8 +238,12 @@ func TestStatusReadiness(t *testing.T) {
 		t.Fatal("ready with a stale poll")
 	}
 	v, err := st.Collector(ctx)
-	if err != nil || v.Ready || v.PollInterval != time.Minute {
+	if err != nil || v.Ready || v.PollInterval != time.Minute || v.SharedFallback {
 		t.Fatalf("view = %+v %v", v, err)
+	}
+	// Every group is listed, with zero counts before the table knows it.
+	if len(v.SharedGroups) != 2 || v.SharedGroups[0].Name != "Reddit" || v.SharedGroups[0].Exclusive != 0 {
+		t.Fatalf("shared groups = %+v", v.SharedGroups)
 	}
 }
 
@@ -243,8 +263,13 @@ func TestTodayAndHistory(t *testing.T) {
 	var usage []domain.UsageDelta
 	// 35 active minutes ending at 19:29 local, and 5 minutes yesterday
 	// evening local time (22:55-22:59 UTC on the 20th = 23:55 local).
+	// The first 10 came through the shared address table.
 	for i := 0; i < 35; i++ {
-		usage = append(usage, domain.UsageDelta{Device: phoneKey, Group: reddit.ID, Minute: m - 35 + domain.Minute(i), Bytes: 400_000})
+		u := domain.UsageDelta{Device: phoneKey, Group: reddit.ID, Minute: m - 35 + domain.Minute(i), Bytes: 400_000}
+		if i < 10 {
+			u.SharedBytes = 400_000
+		}
+		usage = append(usage, u)
 	}
 	yesterday := domain.MinuteOf(time.Date(2026, 12, 20, 22, 55, 0, 0, time.UTC))
 	for i := 0; i < 5; i++ {
@@ -285,10 +310,11 @@ func TestTodayAndHistory(t *testing.T) {
 	if len(h.Days) != 2 || h.Days[0].Date != "2026-12-21" || h.Days[1].Date != "2026-12-20" {
 		t.Fatalf("days = %+v", h.Days)
 	}
-	if d := h.Days[0].Groups[0]; d.ChargedMin != 35 || d.ActiveDeviceMin != 35 || d.WouldBeBlocks != 1 {
+	if d := h.Days[0].Groups[0]; d.ChargedMin != 35 || d.ActiveDeviceMin != 35 || d.WouldBeBlocks != 1 ||
+		d.Bytes != 35*400_000 || d.SharedBytes != 10*400_000 || d.SharedActiveMin != 10 {
 		t.Fatalf("today's history = %+v", d)
 	}
-	if d := h.Days[1].Groups[0]; d.ChargedMin != 5 || d.AmbiguousMin != 5 || d.WouldBeBlocks != 0 {
+	if d := h.Days[1].Groups[0]; d.ChargedMin != 5 || d.AmbiguousMin != 5 || d.WouldBeBlocks != 0 || d.SharedBytes != 0 || d.SharedActiveMin != 0 {
 		t.Fatalf("yesterday's history = %+v", d)
 	}
 

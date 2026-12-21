@@ -103,8 +103,13 @@ type HistoryGroup struct {
 	Bytes           int64
 	AmbiguousBytes  int64
 	// AmbiguousMin counts device-minutes with ambiguous addresses.
-	AmbiguousMin  int
-	WouldBeBlocks int
+	AmbiguousMin int
+	// SharedBytes is the part of Bytes attributed through the shared
+	// address table; SharedActiveMin counts active device-minutes with such
+	// bytes.
+	SharedBytes     int64
+	SharedActiveMin int
+	WouldBeBlocks   int
 }
 
 // HistoryDay is one day of history.
@@ -170,6 +175,8 @@ func (d *Dashboard) historyDay(ctx context.Context, day Day, person domain.Perso
 				h.Bytes += t.Bytes
 				h.AmbiguousBytes += t.AmbiguousBytes
 				h.AmbiguousMin += t.AmbiguousMin
+				h.SharedBytes += t.SharedBytes
+				h.SharedActiveMin += t.SharedActiveMin
 			}
 		}
 		for _, c := range counts {

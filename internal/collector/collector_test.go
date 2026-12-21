@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/mrRedSun/focus/internal/attribution"
 	"github.com/mrRedSun/focus/internal/catalogue"
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/ledger"
@@ -44,6 +45,8 @@ func settings() Settings {
 		AddressHold:      15 * time.Minute,
 		BackfillWindow:   15 * time.Minute,
 		BackfillMaxFlows: 1000,
+		SharedFallback:   true,
+		Shared:           attribution.SharedSettings{Retention: 14 * 24 * time.Hour, MinSightings: 2, MaxEntries: 1000},
 	}
 }
 
@@ -96,6 +99,7 @@ type harness struct {
 	s    *store.Store
 	fake *routertest.Fake
 	c    *Collector
+	set  Settings
 }
 
 func newHarness(t *testing.T) *harness {
@@ -109,13 +113,13 @@ func newHarness(t *testing.T) *harness {
 	if _, err := s.SeedGroups(ctx, catalogue.Seed(), t0); err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{s: s, fake: routertest.New()}
+	h := &harness{s: s, fake: routertest.New(), set: settings()}
 	h.c = h.newCollector()
 	return h
 }
 
 func (h *harness) newCollector() *Collector {
-	c := New(h.fake, h.s, ledger.New(h.s, time.UTC), settings(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c := New(h.fake, h.s, ledger.New(h.s, time.UTC), h.set, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	c.now = func() time.Time { return t0 }
 	return c
 }

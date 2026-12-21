@@ -47,7 +47,7 @@ func runPolls(t *testing.T, polls []poll) []counted {
 			attr.Observe(src, at.Add(-time.Second), nil, answer)
 		}
 		p := newPollState(groups, settings(), nil)
-		p.ingestFlows([]netdata.Flow{{Key: key, ReplyBytes: pl.counter}}, at, ft, attr, newPendingFlows(0, 0))
+		p.ingestFlows([]netdata.Flow{{Key: key, ReplyBytes: pl.counter}}, at, ft, attr, nil, newPendingFlows(0, 0))
 		for b, d := range p.buckets {
 			if b.group == 1 {
 				out[i].strong += d.bytes

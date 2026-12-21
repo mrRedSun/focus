@@ -51,10 +51,10 @@ func newHandler(t *testing.T) (http.Handler, *store.Store) {
 	now := func() time.Time { return t0 }
 	svc := Services{
 		People:    service.NewPeople(s, now),
-		Devices:   service.NewDevices(s, resolver{}, now),
+		Devices:   service.NewDevices(s, resolver{}, []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}, now),
 		Groups:    service.NewGroups(s, now),
 		Dashboard: service.NewDashboard(s, ledger.New(s, time.UTC), time.UTC, now),
-		Status:    service.NewStatus(s, time.Minute, now),
+		Status:    service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true}, now),
 	}
 	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>ui</html>") })
 	return New(svc, Options{TrustedProxies: trusted, Timezone: "UTC", UI: ui}), s
@@ -134,25 +134,61 @@ func TestAuthentication(t *testing.T) {
 func TestClientIP(t *testing.T) {
 	tests := []struct {
 		name    string
-		headers []string
+		forward []string // X-Forwarded-For values
+		real    []string // X-Real-Ip values
 		want    string
 	}{
-		{"single", []string{"10.20.0.20"}, "10.20.0.20"},
-		{"rightmost untrusted wins over a spoofed left entry", []string{"203.0.113.9, 10.20.0.20"}, "10.20.0.20"},
-		{"trusted hops are skipped", []string{"10.20.0.20, 192.0.2.11"}, "10.20.0.20"},
-		{"several headers", []string{"10.20.0.20", "192.0.2.11"}, "10.20.0.20"},
-		{"garbage makes the address unknown", []string{"10.20.0.20, nonsense"}, ""},
-		{"only proxies", []string{"192.0.2.10"}, ""},
-		{"missing", nil, ""},
-		{"mapped", []string{"::ffff:10.20.0.20"}, "10.20.0.20"},
+		{"single", []string{"10.20.0.20"}, nil, "10.20.0.20"},
+		{"rightmost untrusted wins over a spoofed left entry", []string{"203.0.113.9, 10.20.0.20"}, nil, "10.20.0.20"},
+		{"trusted hops are skipped", []string{"10.20.0.20, 192.0.2.11"}, nil, "10.20.0.20"},
+		{"several headers", []string{"10.20.0.20", "192.0.2.11"}, nil, "10.20.0.20"},
+		{"garbage makes the address unknown", []string{"10.20.0.20, nonsense"}, nil, ""},
+		{"only proxies", []string{"192.0.2.10"}, nil, ""},
+		{"missing", nil, nil, ""},
+		{"mapped", []string{"::ffff:10.20.0.20"}, nil, "10.20.0.20"},
+		// Through a CDN the proxy trusts: X-Forwarded-For ends with the CDN
+		// edge, X-Real-Ip is the client the proxy determined.
+		{"x-real-ip wins over the cdn edge", []string{"198.51.100.7, 203.0.113.50"}, []string{"198.51.100.7"}, "198.51.100.7"},
+		{"x-real-ip alone", nil, []string{" 10.20.0.20 "}, "10.20.0.20"},
+		{"x-real-ip mapped", nil, []string{"::ffff:10.20.0.20"}, "10.20.0.20"},
+		{"x-real-ip naming a proxy falls back", []string{"10.20.0.20"}, []string{"192.0.2.10"}, "10.20.0.20"},
+		{"garbage x-real-ip makes the address unknown", []string{"10.20.0.20"}, []string{"nonsense"}, ""},
+		{"several x-real-ip headers make the address unknown", []string{"10.20.0.20"}, []string{"10.20.0.20", "10.20.0.21"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := clientIP(tt.headers, trusted)
+			h := http.Header{}
+			for _, v := range tt.forward {
+				h.Add("X-Forwarded-For", v)
+			}
+			for _, v := range tt.real {
+				h.Add("X-Real-Ip", v)
+			}
+			got := clientIP(h, trusted)
 			if (tt.want == "" && got.IsValid()) || (tt.want != "" && got.String() != tt.want) {
 				t.Fatalf("clientIP = %v, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestMeUsesTheClientTheProxyDetermined(t *testing.T) {
+	h, _ := newHandler(t)
+	// Through a CDN: the proxy's X-Real-Ip names the home WAN address, the
+	// rightmost X-Forwarded-For entry is the CDN edge.
+	w, me := do(t, h, req{method: "GET", path: "/api/me", headers: map[string]string{
+		"X-Forwarded-For": "198.51.100.7, 203.0.113.50", "X-Real-Ip": "198.51.100.7",
+	}})
+	if w.Code != 200 || me["client_ip"] != "198.51.100.7" || me["outside"] != true || me["resolved"] != false {
+		t.Fatalf("me via x-real-ip = %d %v", w.Code, me)
+	}
+	// Without X-Real-Ip the X-Forwarded-For handling is unchanged.
+	if w, me := do(t, h, req{method: "GET", path: "/api/me"}); w.Code != 200 || me["client_ip"] != phoneIP || me["outside"] != false {
+		t.Fatalf("me via x-forwarded-for = %d %v", w.Code, me)
+	}
+	// An untrusted peer cannot assert either header: it is not admitted.
+	if w, _ := do(t, h, req{method: "GET", path: "/api/me", peer: "10.20.0.20:5000", headers: map[string]string{"X-Real-Ip": phoneIP}}); w.Code != 401 {
+		t.Fatalf("untrusted peer with x-real-ip = %d", w.Code)
 	}
 }
 
@@ -186,7 +222,8 @@ func TestClaimFlow(t *testing.T) {
 		t.Fatalf("today = %d %s", w.Code, w.Body)
 	}
 	w, _ = do(t, h, req{method: "GET", path: "/api/history?person=" + jsonNum(pid) + "&from=2026-12-20&to=2026-12-21"})
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"date":"2026-12-21"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"date":"2026-12-21"`) ||
+		!strings.Contains(w.Body.String(), `"shared_bytes":0`) || !strings.Contains(w.Body.String(), `"shared_active_min":0`) {
 		t.Fatalf("history = %d %s", w.Code, w.Body)
 	}
 }
@@ -299,7 +336,12 @@ func TestGroupsRoundTrip(t *testing.T) {
 
 func TestReadiness(t *testing.T) {
 	h, s := newHandler(t)
-	if err := s.CommitPoll(context.Background(), store.PollCommit{Status: domain.CollectorStatus{LastPollAt: t0, LastSuccessAt: t0.Add(-time.Minute)}}); err != nil {
+	groups, _ := s.ListGroups(context.Background())
+	err := s.CommitPoll(context.Background(), store.PollCommit{
+		Status:        domain.CollectorStatus{LastPollAt: t0, LastSuccessAt: t0.Add(-time.Minute), SharedSize: 12, SharedDropped: 1, SharedBytes: 3000},
+		SharedSummary: []domain.SharedGroupCount{{Group: groups[0].ID, Exclusive: 9, Ambiguous: 3}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if w, _ := do(t, h, req{method: "GET", path: "/readyz"}); w.Code != 200 {
@@ -308,5 +350,11 @@ func TestReadiness(t *testing.T) {
 	w, body := do(t, h, req{method: "GET", path: "/api/collector"})
 	if w.Code != 200 || body["ready"] != true || body["poll_interval_sec"] != 60.0 {
 		t.Fatalf("collector = %d %v", w.Code, body)
+	}
+	shared := body["shared"].(map[string]any)
+	g0 := shared["groups"].([]any)[0].(map[string]any)
+	if shared["fallback"] != true || shared["size"] != 12.0 || shared["dropped"] != 1.0 || shared["bytes"] != 3000.0 ||
+		g0["name"] != groups[0].Name || g0["exclusive"] != 9.0 || g0["ambiguous"] != 3.0 {
+		t.Fatalf("shared = %v", shared)
 	}
 }

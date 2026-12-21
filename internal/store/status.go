@@ -15,11 +15,13 @@ func (s *Store) CollectorStatus(ctx context.Context) (domain.CollectorStatus, er
 	err := s.db.QueryRowContext(ctx, `
 		SELECT last_poll_at, last_success_at, last_error, last_duration_ms, router_now, flows, new_flows,
 			querylog_lines, querylog_bytes, skipped_bytes, parse_errors, unresolved_ips, attribution_size,
-			cursor_inode, cursor_offset, pending_flows, backfilled_bytes, pending_dropped
+			cursor_inode, cursor_offset, pending_flows, backfilled_bytes, pending_dropped,
+			shared_size, shared_dropped, shared_bytes
 		FROM collector_status WHERE id = 1`).Scan(&poll, &success, &st.LastError, &st.LastDurationMS, &routerNow,
 		&st.Flows, &st.NewFlows, &st.QuerylogLines, &st.QuerylogBytes, &st.SkippedBytes, &st.ParseErrors,
 		&st.UnresolvedIPs, &st.AttributionSize, &inode, &st.CursorOffset,
-		&st.PendingFlows, &st.BackfilledBytes, &st.PendingDropped)
+		&st.PendingFlows, &st.BackfilledBytes, &st.PendingDropped,
+		&st.SharedSize, &st.SharedDropped, &st.SharedBytes)
 	if err != nil {
 		return st, err
 	}
@@ -41,12 +43,14 @@ func writeStatus(ctx context.Context, tx *sql.Tx, st domain.CollectorStatus) err
 		UPDATE collector_status SET last_poll_at = ?, last_success_at = ?, last_error = ?, last_duration_ms = ?,
 			router_now = ?, flows = ?, new_flows = ?, querylog_lines = ?, querylog_bytes = ?, skipped_bytes = ?,
 			parse_errors = ?, unresolved_ips = ?, attribution_size = ?, cursor_inode = ?, cursor_offset = ?,
-			pending_flows = ?, backfilled_bytes = ?, pending_dropped = ?
+			pending_flows = ?, backfilled_bytes = ?, pending_dropped = ?,
+			shared_size = ?, shared_dropped = ?, shared_bytes = ?
 		WHERE id = 1`,
 		unixOf(st.LastPollAt), unixOf(st.LastSuccessAt), st.LastError, st.LastDurationMS, unixOf(st.RouterNow),
 		st.Flows, st.NewFlows, st.QuerylogLines, st.QuerylogBytes, st.SkippedBytes, st.ParseErrors,
 		st.UnresolvedIPs, st.AttributionSize, int64(st.CursorInode), st.CursorOffset,
-		st.PendingFlows, st.BackfilledBytes, st.PendingDropped)
+		st.PendingFlows, st.BackfilledBytes, st.PendingDropped,
+		st.SharedSize, st.SharedDropped, st.SharedBytes)
 	return err
 }
 

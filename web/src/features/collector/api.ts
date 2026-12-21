@@ -22,6 +22,28 @@ export interface CollectorStatus {
   backfilled_bytes: number;
   /** Flows not kept because the pending table was full, since the collector started. */
   pending_dropped: number;
+  shared: SharedTable;
+}
+
+export interface SharedGroup {
+  group_id: number;
+  name: string;
+  /** Addresses the shared list attributes to this group. */
+  exclusive: number;
+  /** Addresses with a recent sighting for this group that are not used (other names, other groups, too few sightings). */
+  ambiguous: number;
+}
+
+/** The shared address list: address → group facts learned from every client's DNS answers. */
+export interface SharedTable {
+  /** Whether flows without their own DNS answer are attributed through the list. */
+  fallback: boolean;
+  size: number;
+  /** Sightings not kept because the list was full, since the collector started. */
+  dropped: number;
+  /** Strong bytes attributed through the list, since the collector started. */
+  bytes: number;
+  groups: SharedGroup[];
 }
 
 export const collectorApi = {

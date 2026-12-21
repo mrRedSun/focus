@@ -26,6 +26,10 @@ import (
 // and the charges they cause are always re-derived.
 const MaxBackfillWindow = 20 * time.Minute
 
+// MaxSharedRetention is the longest attribution.shared_retention, the raw
+// data retention (30 days).
+const MaxSharedRetention = 30 * 24 * time.Hour
+
 // Config is the validated configuration.
 type Config struct {
 	Listen       string
@@ -50,8 +54,24 @@ type Config struct {
 	BackfillWindow time.Duration
 	// BackfillMaxFlows caps the flows waiting for a late answer.
 	BackfillMaxFlows int
+	// Shared configures the shared address table.
+	Shared Shared
 	// NotifierURL is reserved for warnings in phase 3; unused in shadow mode.
 	NotifierURL string
+}
+
+// Shared configures the shared address table: address → group facts
+// learned from every client's DNS answers.
+type Shared struct {
+	// Fallback attributes a flow through the shared table when the device's
+	// own answers do not explain it. The table is learned either way.
+	Fallback bool
+	// Retention is how long a sighting counts and is kept.
+	Retention time.Duration
+	// MinSightings is the strong sightings an address needs before it is used.
+	MinSightings int
+	// MaxEntries bounds the number of addresses.
+	MaxEntries int
 }
 
 // Router is how to reach the router agent.
@@ -91,6 +111,10 @@ type file struct {
 		MinHold          string `yaml:"min_hold"`
 		BackfillWindow   string `yaml:"backfill_window"`
 		BackfillMaxFlows int    `yaml:"backfill_max_flows"`
+		SharedFallback   bool   `yaml:"shared_fallback"`
+		SharedRetention  string `yaml:"shared_retention"`
+		SharedMinSight   int    `yaml:"shared_min_sightings"`
+		SharedMaxEntries int    `yaml:"shared_max_entries"`
 	} `yaml:"attribution"`
 	Notifier struct {
 		URL string `yaml:"url"`
@@ -109,6 +133,10 @@ func defaults() file {
 	f.Attribution.MinHold = "15m"
 	f.Attribution.BackfillWindow = "15m"
 	f.Attribution.BackfillMaxFlows = 20_000
+	f.Attribution.SharedFallback = true
+	f.Attribution.SharedRetention = "336h" // 14 days
+	f.Attribution.SharedMinSight = 2
+	f.Attribution.SharedMaxEntries = 200_000
 	return f
 }
 
@@ -147,6 +175,7 @@ func applyEnv(f *file, getenv func(string) string) error {
 		"FOCUS_ROUTER_TIMEOUT":        &f.Router.Timeout,
 		"FOCUS_ATTRIBUTION_MIN_HOLD":  &f.Attribution.MinHold,
 		"FOCUS_BACKFILL_WINDOW":       &f.Attribution.BackfillWindow,
+		"FOCUS_SHARED_RETENTION":      &f.Attribution.SharedRetention,
 		"FOCUS_NOTIFIER_URL":          &f.Notifier.URL,
 	}
 	for name, dst := range str {
@@ -172,12 +201,26 @@ func applyEnv(f *file, getenv func(string) string) error {
 		}
 		f.Router.Port = port
 	}
-	if v := getenv("FOCUS_BACKFILL_MAX_FLOWS"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return fmt.Errorf("FOCUS_BACKFILL_MAX_FLOWS: %q is not a number", v)
+	ints := map[string]*int{
+		"FOCUS_BACKFILL_MAX_FLOWS":   &f.Attribution.BackfillMaxFlows,
+		"FOCUS_SHARED_MIN_SIGHTINGS": &f.Attribution.SharedMinSight,
+		"FOCUS_SHARED_MAX_ENTRIES":   &f.Attribution.SharedMaxEntries,
+	}
+	for name, dst := range ints {
+		if v := getenv(name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return fmt.Errorf("%s: %q is not a number", name, v)
+			}
+			*dst = n
 		}
-		f.Attribution.BackfillMaxFlows = n
+	}
+	if v := getenv("FOCUS_SHARED_FALLBACK"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("FOCUS_SHARED_FALLBACK: %q is not true or false", v)
+		}
+		f.Attribution.SharedFallback = b
 	}
 	return nil
 }
@@ -215,6 +258,18 @@ func (f file) validate() (Config, error) {
 	c.BackfillMaxFlows = f.Attribution.BackfillMaxFlows
 	if c.BackfillMaxFlows < 100 || c.BackfillMaxFlows > 1_000_000 {
 		bad("attribution.backfill_max_flows", "must be 100 to 1000000")
+	}
+	c.Shared = Shared{
+		Fallback:     f.Attribution.SharedFallback,
+		Retention:    duration(f.Attribution.SharedRetention, "attribution.shared_retention", time.Hour, MaxSharedRetention, bad),
+		MinSightings: f.Attribution.SharedMinSight,
+		MaxEntries:   f.Attribution.SharedMaxEntries,
+	}
+	if c.Shared.MinSightings < 1 || c.Shared.MinSightings > 1000 {
+		bad("attribution.shared_min_sightings", "must be 1 to 1000")
+	}
+	if c.Shared.MaxEntries < 1000 || c.Shared.MaxEntries > 2_000_000 {
+		bad("attribution.shared_max_entries", "must be 1000 to 2000000")
 	}
 
 	r := f.Router

@@ -7,6 +7,8 @@ export interface Me {
   timezone: string;
   /** True before the server has read the router for the first time. */
   pending: boolean;
+  /** True when the address is outside the home client networks, so no device can be resolved. */
+  outside: boolean;
   resolved: boolean;
   kind?: "wifi" | "wireguard";
   ident?: string;
