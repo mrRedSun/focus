@@ -75,7 +75,8 @@ func (l *causeList) prune(cutoff time.Time) bool {
 	return len(*l) != n
 }
 
-// healer decides which causes the catalogue now covers as strong names.
+// healer decides which causes the catalogue now covers as sighting names
+// (strong or co-hosted).
 type healer struct {
 	cat  *catalogue.Catalogue
 	memo map[unique.Handle[string]]*catalogue.Match
@@ -85,11 +86,12 @@ func newHealer(cat *catalogue.Catalogue) *healer {
 	return &healer{cat: cat, memo: map[unique.Handle[string]]*catalogue.Match{}}
 }
 
-// strong returns the strong match that every name under d gets now, or nil.
-func (h *healer) strong(d unique.Handle[string]) *catalogue.Match {
+// sighting returns the strong or co-hosted match that every name under d
+// gets now, or nil.
+func (h *healer) sighting(d unique.Handle[string]) *catalogue.Match {
 	m, ok := h.memo[d]
 	if !ok {
-		if c, covered := h.cat.Covers(d.Value()); covered && c.Class == domain.ClassStrong {
+		if c, covered := h.cat.Covers(d.Value()); covered && c.Class.Sighting() {
 			m = &c
 		}
 		h.memo[d] = m
@@ -97,16 +99,17 @@ func (h *healer) strong(d unique.Handle[string]) *catalogue.Match {
 	return m
 }
 
-// heal removes the causes the catalogue now covers as strong names, calls
-// fn with the group and time of each, and returns how many it removed.
-func (h *healer) heal(l *causeList, fn func(g domain.GroupID, at time.Time)) int {
+// heal removes the causes the catalogue now covers as strong or co-hosted
+// names, calls fn with the match and time of each, and returns how many it
+// removed.
+func (h *healer) heal(l *causeList, fn func(m *catalogue.Match, at time.Time)) int {
 	n := 0
 	*l = slices.DeleteFunc(*l, func(c cause) bool {
-		m := h.strong(c.domain)
+		m := h.sighting(c.domain)
 		if m == nil {
 			return false
 		}
-		fn(m.Group, c.at)
+		fn(m, c.at)
 		n++
 		return true
 	})

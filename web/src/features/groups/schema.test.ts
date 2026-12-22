@@ -26,6 +26,13 @@ describe("groupSchema", () => {
     expect(e["domains.2.suffix"]).toBe("Not a domain name");
   });
 
+  it("accepts every domain class", () => {
+    for (const c of ["strong", "shared", "exempt_marker", "cohosted"] as const) {
+      expect(errors({ ...valid, domains: [{ suffix: "news.example", class: c }] })).toEqual({});
+    }
+    expect(errors({ ...valid, domains: [{ suffix: "news.example", class: "weak" as "strong" }] })["domains.0.class"]).toBeDefined();
+  });
+
   it("checks the daily reset time only for daily quotas", () => {
     expect(errors({ ...valid, quota: { ...valid.quota, reset_at: "25:00" } })["quota.reset_at"]).toBe("Use HH:MM");
     expect(errors({ ...valid, quota: { ...valid.quota, model: "rolling", reset_at: "" } })).toEqual({});

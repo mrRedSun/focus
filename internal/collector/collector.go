@@ -94,9 +94,9 @@ type Collector struct {
 	// sharedBytes is the strong bytes attributed through the shared table
 	// since the collector started.
 	sharedBytes int64
-	// strongNames is each group's strong suffixes at the last poll, so the
-	// shared table forgets a group that lost one.
-	strongNames map[domain.GroupID]map[string]bool
+	// sightingNames is each group's strong and co-hosted suffixes at the last
+	// poll, so the shared table forgets a group that lost one.
+	sightingNames map[domain.GroupID]map[string]bool
 	// catalogue is the whole catalogue at the last poll (group, suffix and
 	// class of every rule), so remembered collisions are healed when it
 	// changes; empty before the first poll.
@@ -249,39 +249,39 @@ func (c *Collector) resume(ctx context.Context) error {
 // applyCatalogue brings both attribution tables in line with the groups
 // of this poll.
 //
-// A group that lost a strong suffix since the last poll (or no longer
-// exists) has its shared sightings forgotten: they may have been learned
-// from names that no longer belong to it. Adding names keeps them.
+// A group that lost a strong or co-hosted suffix since the last poll (or no
+// longer exists) has its shared sightings forgotten: they may have been
+// learned from names that no longer belong to it. Adding names keeps them.
 //
 // When anything in the catalogue changed, and on the first poll after a
 // start (an edit just before a restart), remembered collisions whose cause
-// is now a strong name are healed in both tables, so adding a missing
-// domain to its group takes effect at the next poll. Live flows that stuck
-// as ambiguous are then judged again at now: they take the fresh result
-// unless it is Unknown (a long flow whose DNS entry expired stays
+// is now a strong or co-hosted name are healed in both tables, so adding a
+// missing domain to its group takes effect at the next poll. Live flows
+// that stuck as ambiguous are then judged again at now: they take the fresh
+// result unless it is Unknown (a long flow whose DNS entry expired stays
 // ambiguous).
 func (c *Collector) applyCatalogue(groups []domain.Group, cat *catalogue.Catalogue, now time.Time, fallback *attribution.SharedTable) {
-	strong := make(map[domain.GroupID]map[string]bool, len(groups))
+	sighting := make(map[domain.GroupID]map[string]bool, len(groups))
 	var rules []string
 	for _, g := range groups {
 		names := map[string]bool{}
 		for _, d := range g.Domains {
 			rules = append(rules, fmt.Sprintf("%d %s %s", g.ID, d.Suffix, d.Class))
-			if d.Class == domain.ClassStrong {
+			if d.Class.Sighting() {
 				names[d.Suffix] = true
 			}
 		}
-		strong[g.ID] = names
+		sighting[g.ID] = names
 	}
-	if c.strongNames != nil {
-		for id, before := range c.strongNames {
-			now, ok := strong[id]
+	if c.sightingNames != nil {
+		for id, before := range c.sightingNames {
+			now, ok := sighting[id]
 			if !ok || !subset(before, now) {
 				c.shared.Forget(id)
 			}
 		}
 	}
-	c.strongNames = strong
+	c.sightingNames = sighting
 	slices.Sort(rules)
 	if all := strings.Join(rules, "\n"); all != c.catalogue {
 		c.catalogue = all

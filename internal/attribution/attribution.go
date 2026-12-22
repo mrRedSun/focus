@@ -23,6 +23,11 @@ const (
 	// Ambiguous: the address was also resolved for another name in the
 	// same window, so its bytes are not counted (the collision rule).
 	Ambiguous
+	// Excluded: the device's own answers resolved the address only for a
+	// co-hosted name of the group (a download from the same servers), so
+	// the flow is not the group's usage. Its bytes are not counted, not
+	// ambiguous, and the shared table must not claim the flow.
+	Excluded
 )
 
 // Source says which table a result came from.
@@ -40,8 +45,9 @@ const (
 // Result of a lookup.
 type Result struct {
 	Status Status
-	// Groups is the single group for Strong, or every strong group that
-	// claimed the address for Ambiguous.
+	// Groups is the single group for Strong, every strong group that
+	// claimed the address for Ambiguous, or the co-hosted name's groups for
+	// Excluded.
 	Groups []domain.GroupID
 	Source Source
 }
@@ -53,6 +59,8 @@ type key struct {
 
 type entry struct {
 	strong map[domain.GroupID]time.Time // expiry per group
+	// cohosted is the expiry of co-hosted sightings per group.
+	cohosted map[domain.GroupID]time.Time
 	// other is the expiry of non-strong sightings whose cause is not in
 	// causes (evicted, or a name without a registrable domain).
 	other time.Time
@@ -81,10 +89,11 @@ func New(minHold time.Duration, maxEntries int) *Tracker {
 
 // Observe records the addresses of one answer. match is nil when no name
 // on the chain is in the catalogue. Only strong matches make an address
-// countable; any other sighting (shared, exempt-marker or outside the
-// catalogue) counts as "other" for the collision rule, and cause (the
-// registrable domain of the question name) is kept as its cause so a later
-// catalogue change can heal it (see Heal).
+// countable. A co-hosted match excludes the client's flows to the address
+// from the group (see Lookup). Any other sighting (shared, exempt-marker or
+// outside the catalogue) counts as "other" for the collision rule, and
+// cause (the registrable domain of the question name) is kept as its cause
+// so a later catalogue change can heal it (see Heal).
 func (t *Tracker) Observe(client netip.Addr, at time.Time, match *catalogue.Match, cause string, addrs []querylog.Address) {
 	for _, a := range addrs {
 		k := key{client: client, addr: a.IP}
@@ -100,12 +109,9 @@ func (t *Tracker) Observe(client netip.Addr, at time.Time, match *catalogue.Matc
 		expires := at.Add(max(a.TTL, t.minHold))
 		switch {
 		case match != nil && match.Class == domain.ClassStrong:
-			if e.strong == nil {
-				e.strong = map[domain.GroupID]time.Time{}
-			}
-			if expires.After(e.strong[match.Group]) {
-				e.strong[match.Group] = expires
-			}
+			e.strong = extend(e.strong, match.Group, expires)
+		case match != nil && match.Class == domain.ClassCohosted:
+			e.cohosted = extend(e.cohosted, match.Group, expires)
 		case cause == "":
 			e.other = maxTime(e.other, expires)
 		default:
@@ -117,57 +123,81 @@ func (t *Tracker) Observe(client netip.Addr, at time.Time, match *catalogue.Matc
 }
 
 // Heal applies a catalogue change to remembered collisions: a non-strong
-// sighting whose cause the catalogue now covers as a strong name of group G
-// becomes a G sighting with the same expiry, as if it had been looked up
-// after the change. So adding a missing domain to its group fixes
-// attribution at once instead of after the hold. Sightings without a kept
-// cause stay as they are. It returns how many causes were healed.
+// sighting whose cause the catalogue now covers as a strong (or co-hosted)
+// name of group G becomes a strong (or co-hosted) G sighting with the same
+// expiry, as if it had been looked up after the change. So adding a missing
+// domain to its group fixes attribution at once instead of after the hold.
+// Sightings without a kept cause stay as they are. It returns how many
+// causes were healed.
 func (t *Tracker) Heal(cat *catalogue.Catalogue) int {
 	h := newHealer(cat)
 	n := 0
 	for _, e := range t.entries {
-		n += h.heal(&e.causes, func(g domain.GroupID, at time.Time) {
-			if e.strong == nil {
-				e.strong = map[domain.GroupID]time.Time{}
+		n += h.heal(&e.causes, func(m *catalogue.Match, at time.Time) {
+			if m.Class == domain.ClassCohosted {
+				e.cohosted = extend(e.cohosted, m.Group, at)
+			} else {
+				e.strong = extend(e.strong, m.Group, at)
 			}
-			e.strong[g] = maxTime(e.strong[g], at)
 		})
 	}
 	return n
 }
 
-// Lookup classifies a flow from client to addr at time at.
+// extend moves g's expiry in m to at when that is later, allocating m.
+func extend(m map[domain.GroupID]time.Time, g domain.GroupID, at time.Time) map[domain.GroupID]time.Time {
+	if m == nil {
+		m = map[domain.GroupID]time.Time{}
+	}
+	m[g] = maxTime(m[g], at)
+	return m
+}
+
+// Lookup classifies a flow from client to addr at time at. An address the
+// client resolved for a co-hosted name and no strong name is Excluded; one
+// it resolved for both is Ambiguous, like any other collision.
 func (t *Tracker) Lookup(client, addr netip.Addr, at time.Time) Result {
 	e, ok := t.entries[key{client: client, addr: addr}]
 	if !ok {
 		return Result{}
 	}
-	var groups []domain.GroupID
-	for g, exp := range e.strong {
-		if exp.After(at) {
-			groups = append(groups, g)
-		}
-	}
-	if len(groups) == 0 {
+	groups := live(e.strong, at)
+	cohosted := live(e.cohosted, at)
+	switch {
+	case len(groups) == 0 && len(cohosted) == 0:
 		return Result{}
-	}
-	slices.Sort(groups)
-	if len(groups) > 1 || e.otherUntil().After(at) {
+	case len(groups) == 0:
+		return Result{Status: Excluded, Groups: cohosted}
+	case len(groups) > 1 || len(cohosted) > 0 || e.otherUntil().After(at):
 		return Result{Status: Ambiguous, Groups: groups}
 	}
 	return Result{Status: Strong, Groups: groups}
 }
 
+// live returns, in order, the groups whose expiry in m is after at.
+func live(m map[domain.GroupID]time.Time, at time.Time) []domain.GroupID {
+	var groups []domain.GroupID
+	for g, exp := range m {
+		if exp.After(at) {
+			groups = append(groups, g)
+		}
+	}
+	slices.Sort(groups)
+	return groups
+}
+
 // Prune drops expired entries.
 func (t *Tracker) Prune(at time.Time) {
 	for k, e := range t.entries {
-		for g, exp := range e.strong {
-			if !exp.After(at) {
-				delete(e.strong, g)
+		for _, m := range []map[domain.GroupID]time.Time{e.strong, e.cohosted} {
+			for g, exp := range m {
+				if !exp.After(at) {
+					delete(m, g)
+				}
 			}
 		}
 		e.causes.prune(at)
-		if len(e.strong) == 0 && !e.otherUntil().After(at) {
+		if len(e.strong) == 0 && len(e.cohosted) == 0 && !e.otherUntil().After(at) {
 			delete(t.entries, k)
 		}
 	}
@@ -191,7 +221,8 @@ func (t *Tracker) makeRoom(at time.Time) bool {
 // The first result that is not Unknown sticks for the flow's lifetime, so a
 // long-lived connection keeps counting after its DNS entry expires. A flow
 // can move from Strong to Ambiguous (a later collision, or a second group)
-// but never back.
+// but never back. An Excluded flow stays Excluded; a later strong result of
+// its own turns it Ambiguous (the client resolved the address both ways).
 //
 // A result from the device's own answers always wins over one from the
 // shared table: it replaces a shared memo and is never replaced by a shared
@@ -214,6 +245,8 @@ func Stick(memo, now Result) Result {
 		}
 		return now
 	case memo.Status == Strong && now.Status == Strong && memo.Groups[0] == now.Groups[0]:
+		return memo
+	case memo.Status == Excluded && now.Status == Excluded:
 		return memo
 	}
 	groups := slices.Concat(memo.Groups, now.Groups)

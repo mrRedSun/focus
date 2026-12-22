@@ -21,16 +21,27 @@ const (
 	// ClassExemptMarker names mark the device as using an exempt mode
 	// (for example YouTube Music).
 	ClassExemptMarker Class = "exempt_marker"
+	// ClassCohosted names are another service served from the group's
+	// strong addresses (gvt1.com, Google's download CDN, on YouTube's video
+	// caches). An answer for one teaches the shared address table that the
+	// address belongs to the group and never makes it ambiguous, but the
+	// client that looked it up is not charged for the flow: a download is
+	// not usage.
+	ClassCohosted Class = "cohosted"
 )
 
 // Valid reports whether c is a known class.
 func (c Class) Valid() bool {
 	switch c {
-	case ClassStrong, ClassShared, ClassExemptMarker:
+	case ClassStrong, ClassShared, ClassExemptMarker, ClassCohosted:
 		return true
 	}
 	return false
 }
+
+// Sighting reports whether an answer for a name of this class is a sighting
+// of the group's addresses (strong or co-hosted) rather than a collision.
+func (c Class) Sighting() bool { return c == ClassStrong || c == ClassCohosted }
 
 // DomainRule is one catalogue entry: a domain suffix and its class.
 type DomainRule struct {
@@ -98,7 +109,7 @@ func (g Group) Normalize() (Group, error) {
 		}
 		seen[suffix] = true
 		if !d.Class.Valid() {
-			p.Add(field+".class", "must be strong, shared or exempt_marker")
+			p.Add(field+".class", "must be strong, shared, exempt_marker or cohosted")
 		}
 		domains[i] = DomainRule{Suffix: suffix, Class: d.Class}
 	}

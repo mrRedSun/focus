@@ -87,8 +87,8 @@ func (e *sharedEntry) sight(g domain.GroupID, at time.Time) {
 }
 
 // SharedTable is the long-lived address table shared by all clients: for
-// each address, which groups' strong names it answered and whether it also
-// answered other names. It holds address facts only, never which device
+// each address, which groups' strong or co-hosted names it answered and
+// whether it also answered other names. It holds address facts only, never which device
 // looked an address up. The collector uses it when a device's own answers
 // do not explain a flow (a device whose DNS bypasses AdGuard).
 //
@@ -141,9 +141,11 @@ func (t *SharedTable) Load(rows []domain.SharedAddress) {
 }
 
 // Observe records the addresses of one answer. match is nil when no name on
-// the chain is in the catalogue. Only strong matches add group sightings;
-// other and shared sightings keep cause (the registrable domain of the
-// question name) so a later catalogue change can heal them (see Heal).
+// the chain is in the catalogue. Only strong and co-hosted matches add group
+// sightings (the table does not tell them apart: a co-hosted name answers
+// the group's own servers); other and shared sightings keep cause (the
+// registrable domain of the question name) so a later catalogue change can
+// heal them (see Heal).
 //
 // Times are kept to the second, and a strong sighting adds to the count
 // only when it is newer than the group's last sighting, so re-reading query
@@ -160,7 +162,7 @@ func (t *SharedTable) Observe(at time.Time, match *catalogue.Match, cause string
 			e = &sharedEntry{}
 			t.entries[a.IP] = e
 		}
-		if match != nil && match.Class == domain.ClassStrong {
+		if match != nil && match.Class.Sighting() {
 			e.sight(match.Group, at)
 		} else {
 			e.addCause(cause, causeOf(match), at)
@@ -240,7 +242,8 @@ func (t *SharedTable) Forget(group domain.GroupID) {
 }
 
 // Heal applies a catalogue change to the table: an other or shared sighting
-// whose cause the catalogue now covers as a strong name of group G becomes a
+// whose cause the catalogue now covers as a strong or co-hosted name of
+// group G becomes a
 // G sighting at the same time, as if it had been answered after the change.
 // So adding a missing domain to its group makes the address usable again at
 // once instead of after the retention. Sightings without a kept cause (rows
@@ -250,7 +253,7 @@ func (t *SharedTable) Heal(cat *catalogue.Catalogue) int {
 	h := newHealer(cat)
 	n := 0
 	for addr, e := range t.entries {
-		healed := h.heal(&e.causes, e.sight)
+		healed := h.heal(&e.causes, func(m *catalogue.Match, at time.Time) { e.sight(m.Group, at) })
 		if healed > 0 {
 			n += healed
 			t.dirty[addr] = true

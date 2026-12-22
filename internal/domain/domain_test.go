@@ -55,6 +55,16 @@ func TestGroupNormalize(t *testing.T) {
 	if g.Name != "Reddit" || g.Domains[0].Suffix != "reddit.com" {
 		t.Fatalf("normalized = %+v", g)
 	}
+	for _, c := range []Class{ClassStrong, ClassShared, ClassExemptMarker, ClassCohosted} {
+		v := validGroup()
+		v.Domains[0].Class = c
+		if _, err := v.Normalize(); err != nil {
+			t.Errorf("class %s: %v", c, err)
+		}
+	}
+	if !ClassStrong.Sighting() || !ClassCohosted.Sighting() || ClassShared.Sighting() || ClassExemptMarker.Sighting() {
+		t.Error("Sighting")
+	}
 
 	tests := map[string]struct {
 		mutate func(*Group)

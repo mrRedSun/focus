@@ -65,7 +65,7 @@ func TestGroups(t *testing.T) {
 		t.Fatalf("groups = %+v", groups)
 	}
 	yt := groups[1]
-	if len(yt.Domains) != 7 || yt.Quota.ResetAt != 240 || yt.Detection.AudioMaxBytesPerMin != 2_000_000 {
+	if len(yt.Domains) != 8 || yt.Quota.ResetAt != 240 || yt.Detection.AudioMaxBytesPerMin != 2_000_000 {
 		t.Fatalf("youtube = %+v", yt)
 	}
 	if again, err := s.SeedGroups(ctx, catalogue.Seed(), t0); err != nil || again {

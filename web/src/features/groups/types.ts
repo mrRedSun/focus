@@ -1,4 +1,4 @@
-export type DomainClass = "strong" | "shared" | "exempt_marker";
+export type DomainClass = "strong" | "shared" | "exempt_marker" | "cohosted";
 export type QuotaModel = "daily" | "rolling";
 
 export interface DomainRule {

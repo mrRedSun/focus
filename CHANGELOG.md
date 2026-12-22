@@ -62,6 +62,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- YouTube on a device whose DNS the router cannot see (its own VPN DNS) was
+  not counted: another client's `rrN---sn-*.gvt1.com` lookups (Google's
+  download CDN, on the same cache servers as `googlevideo.com`) made
+  YouTube's cache addresses ambiguous in the shared address table, and
+  addresses only seen through `gvt1.com` were unknown to YouTube. A new
+  domain class, `cohosted`, teaches the shared table the group's addresses
+  without a collision, while a device whose own lookup was for the
+  co-hosted name is not charged. The YouTube seed has `gvt1.com` as
+  cohosted; migration 0006 allows the class and adds it to an existing group
+  named "YouTube". Stored `gvt1.com` collisions heal at the first poll;
+  collisions stored without a cause still expire after the retention.
 - A Reddit session counted 0 minutes: `webview.devvit.net` (Reddit's
   developer platform, loaded inside Reddit) answers Reddit's own Fastly
   addresses, so every lookup of it made them ambiguous, per device and in
