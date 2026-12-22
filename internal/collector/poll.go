@@ -85,9 +85,10 @@ func (p *pollState) ingestQuerylog(lines [][]byte, attr *attribution.Tracker, sh
 			match = &m
 		}
 		// The cause of a collision is the registrable domain of the name the
-		// client asked for (webview.devvit.net → devvit.net).
+		// client asked for (webview.devvit.net → devvit.net). Strong and
+		// co-hosted answers are sightings, not collisions.
 		var cause string
-		if (!matched || m.Class != domain.ClassStrong) && len(e.Chain) > 0 && len(e.Addresses) > 0 {
+		if (!matched || !m.Class.Sighting()) && len(e.Chain) > 0 && len(e.Addresses) > 0 {
 			cause = catalogue.Registrable(e.Chain[0])
 		}
 		attr.Observe(e.Client, e.Time, match, cause, e.Addresses)
@@ -172,7 +173,9 @@ func (p *pollState) ingestFlows(all []netdata.Flow, now time.Time, ft *flows.Tra
 
 // classify merges a flow's remembered classification with a lookup at at:
 // the device's own answers first, then the shared table when they leave the
-// flow Unknown (see attribution.Stick for which result wins).
+// flow Unknown (see attribution.Stick for which result wins). An Excluded
+// result (the device resolved the address for a co-hosted name) never falls
+// back to the shared table, and charge counts nothing for it.
 func classify(memo attribution.Result, key netdata.FlowKey, at time.Time, attr *attribution.Tracker, shared *attribution.SharedTable) attribution.Result {
 	now := attr.Lookup(key.Src, key.Dst, at)
 	if now.Status == attribution.Unknown && shared != nil {

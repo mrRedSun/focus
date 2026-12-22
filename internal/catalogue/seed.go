@@ -45,6 +45,12 @@ func Seed() []domain.Group {
 				{Suffix: "youtubei.googleapis.com", Class: domain.ClassShared},
 				{Suffix: "youtube-nocookie.com", Class: domain.ClassShared},
 				{Suffix: "music.youtube.com", Class: domain.ClassExemptMarker},
+				// Google's download CDN (Chrome, Play) answers from the same
+				// video cache servers as googlevideo.com: its lookups teach the
+				// shared table YouTube's addresses instead of making them
+				// ambiguous, without charging the device that downloads.
+				// Migration 0006 adds it to existing databases.
+				{Suffix: "gvt1.com", Class: domain.ClassCohosted},
 			},
 			Detection: domain.Detection{
 				ActiveBytesPerMin:     300_000,

@@ -11,6 +11,7 @@ const classes: { value: DomainClass; label: string }[] = [
   { value: "strong", label: "Strong (bytes count)" },
   { value: "shared", label: "Shared (presence only)" },
   { value: "exempt_marker", label: "Exempt marker" },
+  { value: "cohosted", label: "Co-hosted (teaches addresses)" },
 ];
 
 export function DomainsFields({ form }: { form: UseFormReturn<GroupForm> }) {
@@ -19,6 +20,12 @@ export function DomainsFields({ form }: { form: UseFormReturn<GroupForm> }) {
   return (
     <fieldset className="space-y-2">
       <legend className="mb-1 text-sm font-medium">Domains</legend>
+      <p className="text-xs text-muted-foreground">
+        Strong: bytes to its addresses count. Shared: lookups only show the group is in use. Exempt marker: a
+        lookup makes audio-rate minutes exempt. Co-hosted: another service on the group&apos;s own servers
+        (gvt1.com on YouTube&apos;s); its lookups teach which addresses are the group&apos;s, never make them
+        ambiguous, and the device that looked it up is not charged.
+      </p>
       {fields.map((field, i) => (
         <div key={field.id} className="grid grid-cols-[1fr_auto] gap-2 sm:grid-cols-[1fr_14rem_auto]">
           <div className="col-span-2 sm:col-span-1">

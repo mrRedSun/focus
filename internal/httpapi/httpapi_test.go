@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -326,6 +327,18 @@ func TestGroupsRoundTrip(t *testing.T) {
 	w, errBody := do(t, h, req{method: "PUT", path: "/api/groups/1", body: string(body)})
 	if w.Code != 400 || errBody["error"].(map[string]any)["fields"].(map[string]any)["quota.reset_at"] == nil {
 		t.Fatalf("bad reset = %d %v", w.Code, errBody)
+	}
+	in.Quota = quotaDTO{Model: "daily", LimitMin: 20, ResetAt: "04:00"}
+	in.Domains = append(in.Domains, domainDTO{Suffix: "download.example", Class: "cohosted"})
+	body, _ = json.Marshal(in)
+	if w, out := do(t, h, req{method: "PUT", path: "/api/groups/1", body: string(body)}); w.Code != 200 || !strings.Contains(w.Body.String(), `"cohosted"`) {
+		t.Fatalf("cohosted domain = %d %v", w.Code, out)
+	}
+	in.Domains[len(in.Domains)-1].Class = "weak"
+	body, _ = json.Marshal(in)
+	w, errBody = do(t, h, req{method: "PUT", path: "/api/groups/1", body: string(body)})
+	if w.Code != 400 || errBody["error"].(map[string]any)["fields"].(map[string]any)[fmt.Sprintf("domains[%d].class", len(in.Domains)-1)] == nil {
+		t.Fatalf("bad class = %d %v", w.Code, errBody)
 	}
 	in = groupInput{Name: "Shorts", Domains: []domainDTO{{Suffix: "googlevideo.com", Class: "strong"}}, Detection: g.Detection, Quota: quotaDTO{Model: "daily", LimitMin: 5, ResetAt: "04:00"}}
 	body, _ = json.Marshal(in)

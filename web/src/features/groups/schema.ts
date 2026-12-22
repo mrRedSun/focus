@@ -13,7 +13,7 @@ export const groupSchema = z
       .array(
         z.object({
           suffix: z.string().trim().regex(domainPattern, "Not a domain name"),
-          class: z.enum(["strong", "shared", "exempt_marker"]),
+          class: z.enum(["strong", "shared", "exempt_marker", "cohosted"]),
         }),
       )
       .max(200, "At most 200 domains"),

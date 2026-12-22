@@ -107,6 +107,12 @@ Each group lists domain suffixes with a **class**:
   `youtube-nocookie.com`.
 - `exempt-marker` — names whose recent lookup marks the device as using an
   exempt mode. Example: `music.youtube.com` (YouTube Music).
+- `cohosted` — another service served from this group's own strong
+  addresses. Its answers teach the shared address table that an address
+  belongs to the group and never make it ambiguous, but bytes of the device
+  that looked it up are not counted. Example: `gvt1.com` (Google's download
+  CDN for Chrome and Play, on YouTube's video caches). See "Co-hosted
+  domains" under the phase 1 decisions.
 
 CNAME chains in answers are followed, so `www.reddit.com` → 
 `reddit.map.fastly.net` → A records are all attributed to Reddit.
@@ -140,7 +146,7 @@ blocking (phase 3).
   up**; for addresses without a group sighting it keeps only the address and
   the last time it answered a name outside the catalogue (no name).
 - Per address and group: first seen, last seen and a sighting count; only
-  strong-class names add group sightings. Per address: the last time it
+  strong-class and cohosted names add group sightings. Per address: the last time it
   answered a name outside the catalogue or an exempt-marker name ("other"),
   and the last time it answered a shared-class name of any group.
 - Per address, the registrable domains of the names behind its other and
@@ -351,7 +357,9 @@ Choices the design left open, taken while building shadow mode.
 - **Collision rule.** Any non-strong sighting of an address for the same
   client within its hold window — a name outside the catalogue, a shared
   front-end name or an exempt-marker name — or strong sightings for two
-  groups make the address ambiguous. Ambiguous bytes are stored per minute
+  groups make the address ambiguous. A cohosted sighting next to a strong
+  one makes it ambiguous too; a cohosted sighting alone excludes the flow
+  (see "Co-hosted domains"). Ambiguous bytes are stored per minute
   but never count.
 - **Attribution sticks to the flow.** A flow takes the first lookup result
   that is not unknown and keeps it (group, strong or ambiguous) until it
@@ -507,10 +515,67 @@ Choices the design left open, taken while building shadow mode.
     `reddit.map.fastly.net`. Reddit names that CNAME there
     (`i.reddituploads.com`, `www.redditblog.com`) are already covered;
     `redditmail.com` (AWS), `redditinc.com` (HubSpot) and `redditstatus.com`
-    live elsewhere and do not collide. YouTube's strong addresses
-    (`googlevideo.com`) are not shared with other names, so no YouTube name
-    was added. Migration 0005 adds the Reddit names to an existing group
-    named "Reddit" when no group lists them yet.
+    live elsewhere and do not collide. No YouTube name was added then (but
+    see "Co-hosted domains": `gvt1.com` shares YouTube's cache servers).
+    Migration 0005 adds the Reddit names to an existing group named
+    "Reddit" when no group lists them yet.
+- **Co-hosted domains** (added after a live miss on 2026-12-22: a device
+  whose DNS goes through its own VPN streamed YouTube over QUIC from one
+  ISP-hosted Google cache address and nothing was stored, not even
+  ambiguous bytes; the evening before, another client had looked up many
+  `rrN---sn-*.gvt1.com` names, Google's download CDN, which resolve to the
+  same cache servers as `rrN---sn-*.googlevideo.com`).
+  - *Two problems.* Outside the catalogue, every `gvt1.com` answer was a
+    collision, so YouTube cache addresses with a sighting became ambiguous
+    in the shared table for 14 days. And an address only ever answered for
+    `gvt1.com` had no YouTube sighting at all, so it was unknown to the
+    group. Ignoring `gvt1.com` would fix only the first.
+  - *Class `cohosted`.* An answer for a co-hosted name of group G is a G
+    sighting in the shared table, like a strong one (the table does not
+    tell them apart), and never a collision there. In the per-device
+    tracker it is kept apart: an address the device resolved only for a
+    co-hosted name is **excluded** (status `Excluded`): its bytes are not
+    counted, not stored as ambiguous, and the shared table may not claim the
+    flow. A Chrome or Play download is not watching YouTube. A device that
+    resolved the address both for a co-hosted and a strong name gets the
+    usual collision (ambiguous). An excluded flow stays excluded; a later
+    strong answer of the device's own turns it ambiguous. Names outside the
+    catalogue and shared-class names on the same address still make it
+    ambiguous in both tables. A cohosted name gives no presence signal.
+  - *Accepted trade-off.* On a device whose DNS focus cannot see, a
+    `gvt1.com` download from a cache address is indistinguishable from
+    video and is charged to YouTube. A device that looks the name up
+    through AdGuard is charged nothing for it, except that its first poll
+    can be charged through the shared table when AdGuard's batched query
+    log has not delivered its own answer yet (see "Late DNS answers"); from
+    the poll that has the answer the flow is excluded.
+  - *Minimum sightings kept at 2.* A cohosted name adds sightings, so the
+    minimum is reached sooner than before (the live table had YouTube
+    addresses with a single `googlevideo.com` sighting, which the healed
+    `gvt1.com` cause brings to 2). An address learned from one lookup only
+    (a client that looks up each `rrN---sn-*` name once) stays unused until
+    a second lookup of any client in the retention. That is the purpose of
+    the minimum: one answer cannot tell the service's footprint from a
+    one-off. Sightings are distinct seconds and an older line only moves
+    first seen back, so a re-read does not reach the minimum by itself. If
+    the Collector page shows addresses stuck as ambiguous with no cause,
+    `attribution.shared_min_sightings: 1` is the knob.
+  - *Seed and migration.* YouTube's seed has `gvt1.com` as cohosted.
+    Migration 0006 rebuilds `group_domains` to allow the class (SQLite
+    cannot alter a CHECK constraint) and adds `gvt1.com` to an existing
+    group named "YouTube" unless a group already lists it. Addresses whose
+    collision has a stored `gvt1.com` cause are healed by the first poll
+    after the start, like any other cause the catalogue now covers: the
+    cause becomes a YouTube sighting, so they count again without waiting
+    14 days. Healing a cause into a cohosted name works in both tables (in
+    the tracker it becomes an exclusion). Sightings stored without a cause
+    (`other_seen`) cannot be told apart from a genuine collision and are
+    left alone: they keep the address ambiguous (or, without a group
+    sighting, keep it unknown) until they age out after the retention.
+  - *Removing* a cohosted suffix, like a strong one, makes the shared table
+    forget the group's sightings.
+  - *Phase 3.* Address-based blocking would also block co-hosted downloads
+    from those addresses; that is to be decided with enforcement.
 - **Client address from the proxy.** The viewer's address is the trusted
   proxy's `X-Real-Ip`, then the right-most untrusted `X-Forwarded-For`
   entry. Found live: when the proxy trusts a CDN's forwarded headers, the

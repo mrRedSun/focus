@@ -40,6 +40,9 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
    device never looked up itself (VPN DNS, a browser with its own DoH): an
    address that only ever answered one group's strong names, at least
    `attribution.shared_min_sightings` times, counts for that group.
+   A *co-hosted* name (`gvt1.com`, Google's download CDN on YouTube's video
+   caches) teaches the shared table the group's addresses without making
+   them ambiguous, and the device that looked it up is not charged.
 3. **Bytes.** Download (reply-direction) byte deltas per conntrack flow are
    charged to the device and group of the strong address the flow targets,
    spread over the minutes since the previous poll. Flows to local
