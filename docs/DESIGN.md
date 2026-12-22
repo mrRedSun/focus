@@ -400,6 +400,51 @@ end
   request. A re-block after an exception ends within about a second of its
   end (timer, then one SSH session).
 
+### Earning minutes (multiplication practice)
+
+- On a blocked card ("Earn 3 minutes") and on the Practice page. A round is
+  10 questions from 3×3 to 12×12, typed or tapped on a large keypad (the
+  input uses `inputMode="none"` and a 36 px font, so phones show the keypad
+  and do not zoom; a keyboard works directly). No timer. A wrong answer shows
+  the right one and the question comes back after two others; the round is
+  won when every question was answered correctly.
+- It should teach: per person and fact (the unordered pair, so 3×7 and 7×3
+  share a record) the server keeps attempts, wrong answers, the correct
+  streak and the answer time (each answer capped at 60 s). Questions are
+  drawn by weight without replacement: unseen facts 3, otherwise
+  `1 + 6 × wrong rate + min(average s / 2, 3)`, +2 when the last answer was
+  wrong, halved once mastered (three right in a row at ≤ 4 s on average).
+  The page shows a 10×10 mastery grid (new, learning, good, mastered).
+- The server generates the questions and checks every answer; the browser
+  sees only the current prompt and a sequence number. An answer must name
+  the current question (`seq`), and the store updates the round only if it
+  is still active at that `seq`, so a replay, a second tab or a client
+  "win" changes nothing (409). One active round per person (a unique index;
+  starting again resumes it), so rounds cannot run in parallel for a double
+  reward. Rounds expire 15 minutes after the start. The round ID is a
+  random 128-bit token.
+- Reward: a won round that started while the group was enforced and
+  blocked (not unblocked, and below the group's rewarded rounds per quota
+  day) lifts the block for all the person's devices for the group's reward
+  minutes (default 3) of wall-clock time: a `grants` row, an exception to
+  the block, not a higher limit (usage can already be far beyond it).
+  Eligibility is checked again at the win, and the daily cap inside the
+  answer's transaction. A break never passes the block's end (the reset);
+  a second win during a break starts where the first ends. Usage during a
+  break is recorded as usual and shown as "in earned breaks".
+- Per-group settings: `reward minutes` (1 to 30, default 3) and `rewarded
+  rounds per day` (0 = no limit, default 5; counted per quota day, or per
+  local day for rolling quotas). Practice without a block or past the cap
+  is allowed and the page says before the start that it earns nothing.
+- Timing: the break starts about a second after the winning answer (a kick,
+  then one apply that removes the person's elements). It ends on time: the
+  runner's timer fires at the grant's end and re-applies, about a second
+  later. If the server is down at that moment the block stays lifted
+  until it is back (fail open).
+- Games sit behind `game.Game` (facts, weighted question choice); the round
+  rules (`game.Round`) are shared. Only multiplication is built.
+- Anyone signed in to the dashboard may play (not only admins).
+
 ### Known bypasses
 
 - A device that changes its MAC (private Wi-Fi address rotation) is a new
@@ -413,6 +458,9 @@ end
   reach the router's forward path for these destinations.
 - Blocking an address also blocks anything else the device reaches there
   (by design only addresses exclusive to the group are used).
+- A script can answer multiplication questions instantly; rounds are not
+  timed, so earning minutes that way cannot be told apart. The daily cap
+  bounds it.
 
 ## Devices and people
 

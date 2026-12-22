@@ -22,6 +22,7 @@ type DashboardStore interface {
 	ChargedCounts(ctx context.Context, r domain.MinuteRange) ([]store.ChargedCount, error)
 	Blocks(ctx context.Context, r domain.MinuteRange) ([]domain.WouldBeBlock, error)
 	EnforcedBlocks(ctx context.Context, r domain.MinuteRange) ([]domain.EnforcedBlock, error)
+	GrantsOverlapping(ctx context.Context, from, to time.Time) ([]domain.Grant, error)
 }
 
 // EnforcementViews gives the router's block state (the enforcement runner).

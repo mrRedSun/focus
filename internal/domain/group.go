@@ -92,7 +92,19 @@ type Group struct {
 	Quota     Quota
 	// Mode says whether blocks are enforced; zero means shadow.
 	Mode EnforcementMode
+	// Reward is what a won practice round earns during a block.
+	Reward Reward
 }
+
+// Reward is what a won practice round earns: the block lifts for Minutes,
+// for at most Rounds rounds per quota day (0 = no limit).
+type Reward struct {
+	Minutes int
+	Rounds  int
+}
+
+// DefaultReward is the reward of a new group.
+var DefaultReward = Reward{Minutes: 3, Rounds: 5}
 
 // Limits for validation; generous but bounded.
 const (
@@ -135,6 +147,15 @@ func (g Group) Normalize() (Group, error) {
 	}
 	if !g.Mode.Valid() {
 		p.Add("mode", "must be shadow or enforce")
+	}
+	if g.Reward == (Reward{}) {
+		g.Reward = DefaultReward
+	}
+	if g.Reward.Minutes < 1 || g.Reward.Minutes > 30 {
+		p.Add("reward.minutes", "must be 1 to 30")
+	}
+	if g.Reward.Rounds < 0 || g.Reward.Rounds > 50 {
+		p.Add("reward.rounds", "must be 0 (no limit) to 50")
 	}
 	g.Detection.validate(p)
 	g.Quota.validate(p)

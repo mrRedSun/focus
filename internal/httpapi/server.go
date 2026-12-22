@@ -17,6 +17,7 @@ type Services struct {
 	Dashboard   *service.Dashboard
 	Status      *service.Status
 	Enforcement *service.Enforcement
+	Games       *service.Games
 }
 
 // Options configure the transport.
@@ -58,6 +59,11 @@ func New(svc Services, opt Options) http.Handler {
 	app.HandleFunc("GET /api/history", a.history)
 	app.HandleFunc("GET /api/collector", a.collector)
 	app.HandleFunc("POST /api/unblocks", adminOnly(a.unblock))
+	// Anyone may play: the server decides every reward.
+	app.HandleFunc("GET /api/games/{game}", a.gameStatus)
+	app.HandleFunc("POST /api/games/{game}/rounds", a.startRound)
+	app.HandleFunc("POST /api/games/rounds/{id}/answers", a.answerRound)
+	app.HandleFunc("POST /api/games/rounds/{id}/abandon", a.abandonRound)
 	app.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorBody{Error: errorDTO{Code: "not_found", Message: "no such endpoint"}})
 	})

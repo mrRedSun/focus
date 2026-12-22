@@ -3,6 +3,7 @@ import { FieldError } from "@/components/form/FieldError";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { GroupForm } from "../schema";
+import { NumberField } from "./NumberField";
 
 export function EnforcementFields({ form }: { form: UseFormReturn<GroupForm> }) {
   const mode = useWatch({ control: form.control, name: "mode" });
@@ -33,6 +34,20 @@ export function EnforcementFields({ form }: { form: UseFormReturn<GroupForm> }) 
           ? "When the quota is used up, the person's devices cannot reach this group's own addresses until the block ends. Shared CDN and front-end addresses are never blocked."
           : "Nothing is blocked. The dashboard shows when a block would start."}
       </p>
+      <NumberField
+        form={form}
+        name="reward.minutes"
+        label="Minutes per won round"
+        hint="A won multiplication round lifts the block for this long, never past its end."
+        error={form.formState.errors.reward?.minutes?.message}
+      />
+      <NumberField
+        form={form}
+        name="reward.rounds"
+        label="Rewarded rounds per day"
+        hint="0 means no limit. Practice past it earns nothing."
+        error={form.formState.errors.reward?.rounds?.message}
+      />
     </fieldset>
   );
 }

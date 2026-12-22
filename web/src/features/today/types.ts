@@ -1,6 +1,6 @@
 import type { Device } from "@/features/devices/types";
 import type { Person } from "@/features/people/api";
-import type { EnforcementMode, QuotaModel } from "@/features/groups/types";
+import type { EnforcementMode, QuotaModel, Reward } from "@/features/groups/types";
 
 export interface Span {
   start: string;
@@ -74,6 +74,9 @@ export interface GroupToday {
   name: string;
   mode: EnforcementMode;
   enforcement: Enforcement | null;
+  reward: Reward;
+  /** Charged minutes that fell into earned breaks. */
+  earned_min: number;
   charged_min: number;
   charged: Span[];
   quota: QuotaState;

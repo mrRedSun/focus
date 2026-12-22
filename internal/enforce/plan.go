@@ -22,6 +22,10 @@ type ExceptionKind string
 const (
 	// ExceptionUnblock: "Unblock for today" from the dashboard.
 	ExceptionUnblock ExceptionKind = "unblock"
+	// ExceptionEarned: a break earned with a won practice round. It is
+	// an exception to the block, not a higher limit: usage can be far
+	// beyond the limit already.
+	ExceptionEarned ExceptionKind = "earned"
 )
 
 // Exception lifts a person's block of a group over [Start, Until).
@@ -205,7 +209,8 @@ func Build(in Input) Plan {
 }
 
 // activeException returns the exception for person and group that covers
-// now, the one lasting longest when several do.
+// now, the one lasting longest when several do (an unblock outlasts a
+// break).
 func activeException(all []Exception, person domain.PersonID, group domain.GroupID, now time.Time) *Exception {
 	var best *Exception
 	for i := range all {

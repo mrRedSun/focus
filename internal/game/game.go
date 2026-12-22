@@ -1,0 +1,202 @@
+// Package game holds the practice games that earn minutes during a block:
+// a small Game interface, the round rules shared by every game, and the one
+// game built so far, multiplication. Everything here is pure; the service
+// stores rounds and statistics and decides rewards.
+package game
+
+import (
+	"errors"
+	"math/rand/v2"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// RoundSize is the number of questions in a round.
+const RoundSize = 10
+
+// Item is one question of a round. Fact identifies what is practised (for
+// multiplication the unordered pair, so 3×7 and 7×3 share statistics).
+type Item struct {
+	Fact   string `json:"fact"`
+	Prompt string `json:"prompt"`
+	Answer int    `json:"answer"`
+}
+
+// Stat is a person's record for one fact.
+type Stat struct {
+	Fact     string
+	Attempts int
+	Wrong    int
+	// Streak is the number of correct answers in a row, latest last.
+	Streak int
+	// TotalMS is the summed answer time (each answer capped at MaxAnswerTime).
+	TotalMS int64
+	LastAt  time.Time
+}
+
+// MaxAnswerTime caps one answer's time in the statistics, so a question
+// left open while the person did something else does not count as slow
+// forever.
+const MaxAnswerTime = 60 * time.Second
+
+// AvgMS is the average answer time, 0 without attempts.
+func (s Stat) AvgMS() int64 {
+	if s.Attempts == 0 {
+		return 0
+	}
+	return s.TotalMS / int64(s.Attempts)
+}
+
+// Record adds one answer to the statistics.
+func (s Stat) Record(correct bool, took time.Duration, at time.Time) Stat {
+	s.Attempts++
+	if correct {
+		s.Streak++
+	} else {
+		s.Wrong++
+		s.Streak = 0
+	}
+	s.TotalMS += min(max(took, 0), MaxAnswerTime).Milliseconds()
+	s.LastAt = at
+	return s
+}
+
+// Game is a practice game. Implementations must be safe for concurrent use.
+type Game interface {
+	// Name identifies the game in URLs and storage.
+	Name() string
+	// Facts lists every fact the game can ask, in display order.
+	Facts() []string
+	// NewItems picks a round's questions, favouring facts the statistics
+	// show as weak.
+	NewItems(rng *rand.Rand, stats map[string]Stat, n int) []Item
+}
+
+// Level is how well a fact is known.
+type Level string
+
+const (
+	LevelNew      Level = "new"
+	LevelLearning Level = "learning"
+	LevelGood     Level = "good"
+	LevelMastered Level = "mastered"
+)
+
+// MasteryOf grades a fact: mastered after three correct answers in a row
+// at four seconds or less on average, good after a correct last answer with
+// at least 70% correct overall, learning otherwise.
+func MasteryOf(s Stat) Level {
+	switch {
+	case s.Attempts == 0:
+		return LevelNew
+	case s.Streak >= 3 && s.AvgMS() <= 4000:
+		return LevelMastered
+	case s.Streak >= 1 && (s.Attempts-s.Wrong)*10 >= s.Attempts*7:
+		return LevelGood
+	}
+	return LevelLearning
+}
+
+// ErrStale is returned for an answer to a question that is not the current
+// one (a replayed or duplicated request).
+var ErrStale = errors.New("this question was already answered")
+
+// ErrFinished is returned for an answer to a finished round.
+var ErrFinished = errors.New("the round is over")
+
+// ErrBadAnswer is returned for an answer that is not a whole number; it is
+// not counted.
+var ErrBadAnswer = errors.New("type a whole number")
+
+// Round is the server-side state of a round. The browser only ever sees the
+// current prompt and the outcome of its answers.
+type Round struct {
+	Items []Item `json:"items"`
+	// Queue holds the indexes of the items still to answer correctly; the
+	// first is the current question.
+	Queue []int `json:"queue"`
+	// Seq numbers the questions asked so far; an answer must name the
+	// current one.
+	Seq      int `json:"seq"`
+	Answered int `json:"answered"`
+	Wrong    int `json:"wrong"`
+}
+
+// NewRound starts a round over items.
+func NewRound(items []Item) Round {
+	r := Round{Items: items, Queue: make([]int, len(items)), Seq: 1}
+	for i := range items {
+		r.Queue[i] = i
+	}
+	return r
+}
+
+// Done reports whether every item was answered correctly.
+func (r Round) Done() bool { return len(r.Queue) == 0 }
+
+// Current is the question being asked; ok is false when the round is done.
+func (r Round) Current() (Item, bool) {
+	if r.Done() {
+		return Item{}, false
+	}
+	return r.Items[r.Queue[0]], true
+}
+
+// Correct counts the items answered correctly.
+func (r Round) Correct() int { return len(r.Items) - len(r.Queue) }
+
+// requeueGap is how many other questions come before a wrongly answered
+// one is asked again (fewer when fewer are left).
+const requeueGap = 2
+
+// Outcome is the result of one answer.
+type Outcome struct {
+	Item    Item
+	Correct bool
+	// Won is set when this answer finished the round.
+	Won bool
+}
+
+// ParseAnswer reads a typed answer: digits only, at most four.
+func ParseAnswer(s string) (int, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > 4 || strings.Trim(s, "0123456789") != "" {
+		return 0, ErrBadAnswer
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, ErrBadAnswer
+	}
+	return n, nil
+}
+
+// Answer checks the answer to question seq. A wrong answer moves the
+// question back by requeueGap so it comes back later in the round; the
+// round is won when every question has been answered correctly.
+func (r *Round) Answer(seq, answer int) (Outcome, error) {
+	if r.Done() {
+		return Outcome{}, ErrFinished
+	}
+	if seq != r.Seq {
+		return Outcome{}, ErrStale
+	}
+	idx := r.Queue[0]
+	it := r.Items[idx]
+	out := Outcome{Item: it, Correct: answer == it.Answer}
+	r.Seq++
+	r.Answered++
+	rest := r.Queue[1:]
+	if out.Correct {
+		r.Queue = rest
+		out.Won = r.Done()
+		return out, nil
+	}
+	r.Wrong++
+	at := min(requeueGap, len(rest))
+	q := make([]int, 0, len(r.Queue))
+	q = append(q, rest[:at]...)
+	q = append(q, idx)
+	r.Queue = append(q, rest[at:]...)
+	return out, nil
+}

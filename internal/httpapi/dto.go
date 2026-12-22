@@ -172,21 +172,30 @@ type groupDTO struct {
 	Detection detectionDTO           `json:"detection"`
 	Quota     quotaDTO               `json:"quota"`
 	Mode      domain.EnforcementMode `json:"mode"`
+	Reward    rewardDTO              `json:"reward"`
+}
+
+// rewardDTO is what a won practice round earns during a block; rounds 0
+// means no daily limit.
+type rewardDTO struct {
+	Minutes int `json:"minutes"`
+	Rounds  int `json:"rounds"`
 }
 
 // groupInput is the body of create and update; the ID comes from the path.
-// An omitted mode is shadow.
+// An omitted mode is shadow, an omitted reward the default.
 type groupInput struct {
 	Name      string                 `json:"name"`
 	Domains   []domainDTO            `json:"domains"`
 	Detection detectionDTO           `json:"detection"`
 	Quota     quotaDTO               `json:"quota"`
 	Mode      domain.EnforcementMode `json:"mode"`
+	Reward    rewardDTO              `json:"reward"`
 }
 
 func toGroup(g domain.Group) groupDTO {
 	out := groupDTO{
-		ID: g.ID, Name: g.Name, Domains: []domainDTO{}, Mode: g.Mode,
+		ID: g.ID, Name: g.Name, Domains: []domainDTO{}, Mode: g.Mode, Reward: rewardDTO(g.Reward),
 		Detection: detectionDTO(g.Detection),
 		Quota: quotaDTO{
 			Model: g.Quota.Model, LimitMin: g.Quota.LimitMin, ResetAt: g.Quota.ResetAt.String(),
@@ -201,7 +210,7 @@ func toGroup(g domain.Group) groupDTO {
 
 func (in groupInput) toDomain() (domain.Group, error) {
 	g := domain.Group{
-		Name: in.Name, Detection: domain.Detection(in.Detection), Mode: in.Mode,
+		Name: in.Name, Detection: domain.Detection(in.Detection), Mode: in.Mode, Reward: domain.Reward(in.Reward),
 		Quota: domain.Quota{Model: in.Quota.Model, LimitMin: in.Quota.LimitMin, WindowMin: in.Quota.WindowMin, BlockMin: in.Quota.BlockMin},
 	}
 	for _, d := range in.Domains {

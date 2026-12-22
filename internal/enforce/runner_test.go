@@ -22,6 +22,7 @@ type fakeStore struct {
 	groups   []domain.Group
 	devices  []domain.Device
 	unblocks []domain.Unblock
+	grants   []domain.Grant
 	status   domain.EnforcementStatus
 	enforced []domain.EnforcedBlock
 }
@@ -35,6 +36,15 @@ func (f *fakeStore) Unblocks(_ context.Context, at time.Time) ([]domain.Unblock,
 	for _, u := range f.unblocks {
 		if u.Until.After(at) {
 			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) Grants(_ context.Context, at time.Time) ([]domain.Grant, error) {
+	var out []domain.Grant
+	for _, g := range f.grants {
+		if g.Until.After(at) {
+			out = append(out, g)
 		}
 	}
 	return out, nil
@@ -337,4 +347,29 @@ func (s *signalRouter) Apply(ctx context.Context, e []router.Element) (router.Ap
 	res, err := s.fakeRouter.Apply(ctx, e)
 	s.called <- struct{}{}
 	return res, err
+}
+
+// An earned break lifts the block at once and the plan's next change is its
+// end, when the runner blocks again.
+func TestRunnerEarnedBreakLiftsAndReturns(t *testing.T) {
+	f := newFixture(domain.ModeEnforce)
+	if err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+	f.store.grants = []domain.Grant{{Person: 1, Group: 1, Start: t0, Until: t0.Add(3 * time.Minute)}}
+	next, err := f.r.Sync(context.Background())
+	if err != nil || len(f.router.calls) != 2 || len(f.router.calls[1]) != 0 {
+		t.Fatalf("err %v calls %+v", err, f.router.calls)
+	}
+	if !next.Equal(t0.Add(3 * time.Minute)) {
+		t.Fatalf("next = %v, want the break's end", next)
+	}
+	b := f.r.View().Blocks[0]
+	if b.Status != StatusExcepted || b.Exception.Kind != ExceptionEarned || b.Router != RouterApplied {
+		t.Fatalf("block = %+v", b)
+	}
+	f.now = t0.Add(3 * time.Minute)
+	if err := f.sync(t); err != nil || len(f.router.calls[2]) != 2 {
+		t.Fatalf("re-block: err %v calls %+v", err, f.router.calls)
+	}
 }

@@ -122,6 +122,23 @@ func TestBuild(t *testing.T) {
 			status: StatusExcepted, next: t0.Add(8 * time.Hour),
 		},
 		{
+			name: "an earned break lifts it for its minutes",
+			edit: func(in *Input) {
+				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Minute), Until: t0.Add(2 * time.Minute)}}
+			},
+			status: StatusExcepted, next: t0.Add(2 * time.Minute),
+		},
+		{
+			name: "a queued break starts later",
+			edit: func(in *Input) {
+				in.Devices = []Device{phone}
+				in.Addresses[1] = []netip.Addr{addrA}
+				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(time.Minute), Until: t0.Add(4 * time.Minute)}}
+			},
+			want:   []elem{{"02:00:00:00:00:01", addrA, refresh}},
+			status: StatusBlocking, next: t0.Add(time.Minute),
+		},
+		{
 			name: "a shorter exception ends before the block",
 			edit: func(in *Input) {
 				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionUnblock, Start: t0.Add(-time.Minute), Until: t0.Add(3 * time.Minute)}}

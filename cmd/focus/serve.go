@@ -16,6 +16,7 @@ import (
 	"github.com/mrRedSun/focus/internal/collector"
 	"github.com/mrRedSun/focus/internal/config"
 	"github.com/mrRedSun/focus/internal/enforce"
+	"github.com/mrRedSun/focus/internal/game"
 	"github.com/mrRedSun/focus/internal/httpapi"
 	"github.com/mrRedSun/focus/internal/ledger"
 	"github.com/mrRedSun/focus/internal/router/sshlink"
@@ -93,6 +94,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			PollInterval: cfg.PollInterval, SharedFallback: cfg.Shared.Fallback, BlockMinSightings: cfg.BlockMinSightings,
 		}, now).WithEnforcement(runner),
 		Enforcement: service.NewEnforcement(st, led, runner, log.With("component", "enforcement"), now),
+		Games: service.NewGames(st, led, runner, []game.Game{game.NewMultiplication()}, cfg.Location,
+			log.With("component", "games"), now, uint64(time.Now().UnixNano())),
 	}, httpapi.Options{TrustedProxies: cfg.TrustedProxies, AdminUsers: cfg.AdminUsers, Timezone: cfg.Location.String(), UI: webui.Handler()})
 
 	srv := &http.Server{

@@ -54,3 +54,58 @@ type EnforcementStatus struct {
 	LANElements int
 	WGElements  int
 }
+
+// Grant is an earned break: an exception to a person's block of a group
+// over [Start, Until), for a won practice round.
+type Grant struct {
+	ID        int64
+	Person    PersonID
+	Group     GroupID
+	RoundID   string
+	CreatedAt time.Time
+	Start     time.Time
+	Until     time.Time
+}
+
+// RoundStatus is where a practice round is.
+type RoundStatus string
+
+const (
+	RoundActive    RoundStatus = "active"
+	RoundWon       RoundStatus = "won"
+	RoundExpired   RoundStatus = "expired"
+	RoundAbandoned RoundStatus = "abandoned"
+)
+
+// GameRound is a stored practice round. State is the game's own round
+// state, opaque here.
+type GameRound struct {
+	ID     string
+	Person PersonID
+	// Group is the blocked group the round may earn minutes for; nil for
+	// practice without a block.
+	Group *GroupID
+	Game  string
+	// Status and Seq are kept apart from State so a concurrent answer can
+	// be detected (see store.SaveAnswer).
+	Status RoundStatus
+	// Rewarded says the round was started while it could earn minutes.
+	Rewarded   bool
+	StartedAt  time.Time
+	ExpiresAt  time.Time
+	FinishedAt time.Time
+	// AskedAt is when the current question was shown.
+	AskedAt time.Time
+	Seq     int
+	State   []byte
+}
+
+// FactStat is a person's record for one fact of a game.
+type FactStat struct {
+	Fact     string
+	Attempts int
+	Wrong    int
+	Streak   int
+	TotalMS  int64
+	LastAt   time.Time
+}
