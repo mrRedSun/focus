@@ -26,7 +26,9 @@ type State struct {
 	UsedMin      int
 	RemainingMin int
 	Blocked      bool
-	// BlockedUntil is set when Blocked.
+	// BlockedSince and BlockedUntil are set when Blocked: the block is
+	// [BlockedSince, BlockedUntil).
+	BlockedSince domain.Minute
 	BlockedUntil domain.Minute
 	// WindowStart is the start of the current day (daily) or of the
 	// counted window (rolling).
@@ -91,6 +93,7 @@ func rolling(q domain.Quota, charged []domain.Minute, now domain.Minute) Evaluat
 	if haveBlock && now < blockEnd {
 		st.Blocked, st.BlockedUntil, st.UsedMin = true, blockEnd, q.LimitMin
 		st.WindowStart = ev.Blocks[len(ev.Blocks)-1].Start
+		st.BlockedSince = st.WindowStart
 	} else {
 		st.WindowStart = max(now-domain.Minute(q.WindowMin)+1, floor)
 		st.UsedMin = len(dropBefore(counted, st.WindowStart))
@@ -115,13 +118,17 @@ func daily(q domain.Quota, loc *time.Location, charged []domain.Minute, from, no
 	for {
 		start, end := domain.MinuteOf(p.start), domain.MinuteOf(p.end)
 		used := 0
+		var since domain.Minute
 		for ; i < len(charged) && charged[i] < end; i++ {
 			if charged[i] < start {
 				continue
 			}
 			used++
-			if used == q.LimitMin && charged[i]+1 < end {
-				ev.Blocks = append(ev.Blocks, Block{Start: charged[i] + 1, End: end, UsedMin: used})
+			if used == q.LimitMin {
+				since = charged[i] + 1
+				if since < end {
+					ev.Blocks = append(ev.Blocks, Block{Start: since, End: end, UsedMin: used})
+				}
 			}
 		}
 		if now < end {
@@ -131,7 +138,7 @@ func daily(q domain.Quota, loc *time.Location, charged []domain.Minute, from, no
 			}
 			st.RemainingMin = max(q.LimitMin-used, 0)
 			if used >= q.LimitMin {
-				st.Blocked, st.BlockedUntil = true, end
+				st.Blocked, st.BlockedSince, st.BlockedUntil = true, since, end
 			}
 			ev.State = st
 			return ev

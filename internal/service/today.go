@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/enforce"
 	"github.com/mrRedSun/focus/internal/quota"
 )
 
@@ -40,10 +41,15 @@ type GroupToday struct {
 	Group      domain.Group
 	ChargedMin int
 	Charged    []Span
-	// Quota is the state now (shadow mode: "would block").
+	// Quota is the state now; in shadow mode a block is only "would block".
 	Quota   quota.State
 	Blocks  []domain.WouldBeBlock
 	Devices []DeviceToday
+	// Enforcement is the router's state of the person's current block of
+	// an enforced group; nil when there is none.
+	Enforcement *enforce.BlockView
+	// Status is the latest apply's outcome (for its error message).
+	Status domain.EnforcementStatus
 }
 
 // Today is the person's current day.
@@ -80,9 +86,18 @@ func (d *Dashboard) Today(ctx context.Context, person domain.PersonID) (Today, e
 		return Today{}, err
 	}
 
+	var view enforce.View
+	if d.enforcement != nil {
+		view = d.enforcement.View()
+	}
 	out := Today{Person: p, Day: day, Now: now}
 	for _, g := range groups {
-		gt := GroupToday{Group: g}
+		gt := GroupToday{Group: g, Status: view.Status}
+		for i, b := range view.Blocks {
+			if b.Person == person && b.Group == g.ID && g.Mode == domain.ModeEnforce {
+				gt.Enforcement = &view.Blocks[i]
+			}
+		}
 		var mins []domain.Minute
 		for _, c := range charged {
 			if c.Person == person && c.Group == g.ID {

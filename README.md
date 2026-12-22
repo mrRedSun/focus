@@ -5,10 +5,13 @@ OpenWrt router once a minute, works out how many minutes each person
 actively used each group of websites (Reddit, YouTube, …) across all of
 their devices, and compares that with a daily or rolling quota.
 
-**Status: phase 1, shadow mode.** focus measures and shows what it *would*
-block; it never blocks anything. Enforcement (phase 3) is not built. The
-approved design is [docs/DESIGN.md](docs/DESIGN.md), including the decisions
-taken while building phase 1.
+**Status: phase 3, enforcement.** Every group starts in shadow mode: focus
+measures and shows what it *would* block. A group switched to **enforce**
+on the Groups page is blocked on the router for the person's devices once
+their quota is used (exact addresses of the group only, never a whole CDN),
+with "Unblock for today" on the Today page. The approved design is
+[docs/DESIGN.md](docs/DESIGN.md), including the decisions taken while
+building each phase.
 
 ## How it works
 
@@ -116,6 +119,7 @@ message naming the field.
 | `networks.wireguard` | `FOCUS_WIREGUARD_CIDRS` | none | Peers identified by tunnel IP |
 | `networks.local` | `FOCUS_LOCAL_CIDRS` | none | Extra destinations that never leave the network (e.g. the router address); flows to them and to the client networks are ignored |
 | `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Real-Ip` / `X-Forwarded-For` |
+| `proxy.admin_users` | `FOCUS_ADMIN_USERS` | empty (everyone) | `Remote-User` names allowed to change settings and unblock; comma-separated in the environment |
 | `attribution.min_hold` | `FOCUS_ATTRIBUTION_MIN_HOLD` | `15m` | 1 min to 2 h |
 | `attribution.backfill_window` | `FOCUS_BACKFILL_WINDOW` | `15m` | 0 (off) to 20 min; how long an unattributed flow's bytes wait for a late DNS answer. Must stay below the 60 min recompute window |
 | `attribution.backfill_max_flows` | `FOCUS_BACKFILL_MAX_FLOWS` | `20000` | 100 to 1 000 000 flows waiting for an answer; drops are on the Collector page |
@@ -123,7 +127,8 @@ message naming the field.
 | `attribution.shared_retention` | `FOCUS_SHARED_RETENTION` | `336h` | 1 h to 720 h (30 days); how long a sighting counts and is kept |
 | `attribution.shared_min_sightings` | `FOCUS_SHARED_MIN_SIGHTINGS` | `2` | 1 to 1000 strong sightings before an address is used |
 | `attribution.shared_max_entries` | `FOCUS_SHARED_MAX_ENTRIES` | `200000` | 1000 to 2 000 000 addresses; drops are on the Collector page |
-| `notifier.url` | `FOCUS_NOTIFIER_URL` | empty | Reserved for phase 3; unused |
+| `enforcement.min_sightings` | `FOCUS_BLOCK_MIN_SIGHTINGS` | `3` | 1 to 1000 strong-name answers (co-hosted ones do not count) an address needs in the shared table, with nothing else, before it may be blocked |
+| `notifier.url` | `FOCUS_NOTIFIER_URL` | empty | Reserved for warnings; unused |
 | (flag `-config`) | `FOCUS_CONFIG` | none | Path of the YAML file |
 
 Groups, domains, thresholds and quotas live in the database and are edited
@@ -145,10 +150,17 @@ the latest leases and ARP table). Writes require
 `Content-Type: application/json` and are refused when the browser marks them
 cross-site.
 
+Only users in `proxy.admin_users` may change people, devices and groups or
+unblock (403 for anyone else, and the dashboard hides "Unblock for today").
+An empty list lets every authenticated user change everything, as before;
+the server logs a warning then. Set it before a limited person gets
+dashboard access, or they can switch their group to shadow.
+
 ## Router agent
 
 The router configuration is managed elsewhere; whoever manages it installs
-the agent. focus never changes the router.
+the agent. focus changes nothing on the router but its own nft table
+`inet focus`, and only for groups in enforce mode.
 
 1. Install `router/focus-agent` as `/usr/libexec/focus-agent` (root, 0755).
    Check the paths at the top of the script (`/tmp/dhcp.leases`,
@@ -158,8 +170,13 @@ the agent. focus never changes the router.
    only and the SSH server must not accept client environment variables
    (dropbear never does).
 2. Requirements: `nf_conntrack_acct=1`, flow offloading off, BusyBox with
-   `ls -i -n -L`, `grep -E`, `dd` (with seek), `tail -c`, `head -c`, `mktemp`
-   (all in OpenWrt's default BusyBox). Reads `/proc/net/nf_conntrack`, so it runs as root.
+   `ls -i -n -L`, `grep -E`, `dd` (with seek), `tail -c`, `head -c`, `mktemp`,
+   `awk`, `wc`, `ln -s`, `readlink` (all in OpenWrt's default BusyBox).
+   Reads `/proc/net/nf_conntrack`, so it runs as root. For blocking: `nft`
+   and `ip` (both in OpenWrt 22.03 and later with fw4) and the
+   `nft_reject_inet` module (loaded by fw4). No package to install, no cron,
+   no daemon, no fw4 change. An older agent keeps working for snapshots;
+   the dashboard then reports blocking as unavailable.
 3. Add the server's public key to `/etc/dropbear/authorized_keys` with a
    forced command:
 
@@ -171,10 +188,27 @@ the agent. focus never changes the router.
    (`dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key` on the
    router, or `ssh-keyscan -t ed25519 <router>`).
 5. Check it: `ssh -i focus_router_key root@<router> snapshot 0 0 | head`
-   prints `@@focus-snapshot 1`. Any other command exits 2.
+   prints `@@focus-snapshot 1`, and
+   `printf 'focus-apply 1\nend\n' | ssh -i focus_router_key root@<router> apply`
+   prints `applied 0 0` (it deletes the focus table, which does not exist
+   yet). Any other command exits 2.
 
 Cost per poll: one `grep` over ~2–3k conntrack lines and a few hundred KB of
-query log at most (capped at 8 MiB per call).
+query log at most (capped at 8 MiB per call). While a block is active, one
+apply per poll interval (one awk and one `nft -f`) and, per forwarded upload
+packet, one set lookup; with no block the table does not exist.
+
+Inspect or clear blocks on the router (root):
+
+```
+nft list table inet focus        # current elements and their expiry
+nft delete table inet focus      # lift every block now (the server re-applies
+                                 # at its next sync unless the group is shadow)
+```
+
+Rollback: switch every group to shadow (the next sync deletes the table),
+or stop the server (elements expire within three poll intervals), or reboot
+the router.
 
 ## Local development
 
@@ -254,7 +288,7 @@ owns the server, dashboard and agent script.
 
 ## Known gaps
 
-From the design, not solved in phase 1:
+From the design, not solved:
 
 - Mobile data without the VPN is invisible.
 - The guest Wi-Fi gives a phone a different private MAC; claim it as another
@@ -272,7 +306,12 @@ From the design, not solved in phase 1:
 - Bytes waiting for a late DNS answer live in memory; a restart loses them
   (nothing is double counted). Bytes older than `backfill_window` when the
   answer arrives are not counted.
+- Blocking reaches only addresses exclusive to the group: a service reached
+  through shared CDN or front-end addresses, a rotated private MAC (a new,
+  unassigned device), IPv6, and traffic that never crosses the router (mobile
+  data, a full-tunnel VPN) are not blocked. See DESIGN, "Known bypasses".
 
-Residual risks: the dashboard trusts the proxy's identity completely (every
-authenticated user can edit groups and devices); a race between AdGuard's log
+Residual risks: the dashboard trusts the proxy's identity completely (without
+`proxy.admin_users`, every authenticated user can edit groups and devices,
+switch a group to shadow and unblock); a race between AdGuard's log
 rotation and a snapshot can skip or repeat a few query-log lines.

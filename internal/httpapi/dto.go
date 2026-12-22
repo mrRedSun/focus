@@ -117,6 +117,7 @@ type claimInput struct {
 
 type meDTO struct {
 	User     string     `json:"user"`
+	Admin    bool       `json:"admin"`
 	ClientIP string     `json:"client_ip"`
 	Timezone string     `json:"timezone"`
 	Pending  bool       `json:"pending"`
@@ -128,8 +129,8 @@ type meDTO struct {
 	Device   *deviceDTO `json:"device"`
 }
 
-func toMe(m service.Me, tz string) meDTO {
-	dto := meDTO{User: m.User, Timezone: tz, Pending: m.Pending, Outside: m.Outside, Resolved: m.Resolved, Hostname: m.Hostname}
+func toMe(m service.Me, tz string, admin bool) meDTO {
+	dto := meDTO{User: m.User, Admin: admin, Timezone: tz, Pending: m.Pending, Outside: m.Outside, Resolved: m.Resolved, Hostname: m.Hostname}
 	if m.ClientIP.IsValid() {
 		dto.ClientIP = m.ClientIP.String()
 	}
@@ -165,24 +166,27 @@ type quotaDTO struct {
 }
 
 type groupDTO struct {
-	ID        domain.GroupID `json:"id"`
-	Name      string         `json:"name"`
-	Domains   []domainDTO    `json:"domains"`
-	Detection detectionDTO   `json:"detection"`
-	Quota     quotaDTO       `json:"quota"`
+	ID        domain.GroupID         `json:"id"`
+	Name      string                 `json:"name"`
+	Domains   []domainDTO            `json:"domains"`
+	Detection detectionDTO           `json:"detection"`
+	Quota     quotaDTO               `json:"quota"`
+	Mode      domain.EnforcementMode `json:"mode"`
 }
 
 // groupInput is the body of create and update; the ID comes from the path.
+// An omitted mode is shadow.
 type groupInput struct {
-	Name      string       `json:"name"`
-	Domains   []domainDTO  `json:"domains"`
-	Detection detectionDTO `json:"detection"`
-	Quota     quotaDTO     `json:"quota"`
+	Name      string                 `json:"name"`
+	Domains   []domainDTO            `json:"domains"`
+	Detection detectionDTO           `json:"detection"`
+	Quota     quotaDTO               `json:"quota"`
+	Mode      domain.EnforcementMode `json:"mode"`
 }
 
 func toGroup(g domain.Group) groupDTO {
 	out := groupDTO{
-		ID: g.ID, Name: g.Name, Domains: []domainDTO{},
+		ID: g.ID, Name: g.Name, Domains: []domainDTO{}, Mode: g.Mode,
 		Detection: detectionDTO(g.Detection),
 		Quota: quotaDTO{
 			Model: g.Quota.Model, LimitMin: g.Quota.LimitMin, ResetAt: g.Quota.ResetAt.String(),
@@ -197,7 +201,7 @@ func toGroup(g domain.Group) groupDTO {
 
 func (in groupInput) toDomain() (domain.Group, error) {
 	g := domain.Group{
-		Name: in.Name, Detection: domain.Detection(in.Detection),
+		Name: in.Name, Detection: domain.Detection(in.Detection), Mode: in.Mode,
 		Quota: domain.Quota{Model: in.Quota.Model, LimitMin: in.Quota.LimitMin, WindowMin: in.Quota.WindowMin, BlockMin: in.Quota.BlockMin},
 	}
 	for _, d := range in.Domains {

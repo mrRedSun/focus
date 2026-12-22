@@ -69,6 +69,20 @@ type Detection struct {
 	GapBridgeMin int
 }
 
+// EnforcementMode says whether a group's blocks are applied on the router.
+type EnforcementMode string
+
+const (
+	// ModeShadow evaluates the quota and shows would-be blocks; nothing is
+	// blocked. The default for every group.
+	ModeShadow EnforcementMode = "shadow"
+	// ModeEnforce applies the group's blocks on the router.
+	ModeEnforce EnforcementMode = "enforce"
+)
+
+// Valid reports whether m is a known mode.
+func (m EnforcementMode) Valid() bool { return m == ModeShadow || m == ModeEnforce }
+
 // Group is a set of websites with one quota.
 type Group struct {
 	ID        GroupID
@@ -76,6 +90,8 @@ type Group struct {
 	Domains   []DomainRule
 	Detection Detection
 	Quota     Quota
+	// Mode says whether blocks are enforced; zero means shadow.
+	Mode EnforcementMode
 }
 
 // Limits for validation; generous but bounded.
@@ -114,6 +130,12 @@ func (g Group) Normalize() (Group, error) {
 		domains[i] = DomainRule{Suffix: suffix, Class: d.Class}
 	}
 	g.Domains = domains
+	if g.Mode == "" {
+		g.Mode = ModeShadow
+	}
+	if !g.Mode.Valid() {
+		p.Add("mode", "must be shadow or enforce")
+	}
 	g.Detection.validate(p)
 	g.Quota.validate(p)
 	return g, p.Err()

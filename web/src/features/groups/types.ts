@@ -1,5 +1,6 @@
 export type DomainClass = "strong" | "shared" | "exempt_marker" | "cohosted";
 export type QuotaModel = "daily" | "rolling";
+export type EnforcementMode = "shadow" | "enforce";
 
 export interface DomainRule {
   suffix: string;
@@ -28,6 +29,7 @@ export interface Group {
   domains: DomainRule[];
   detection: Detection;
   quota: Quota;
+  mode: EnforcementMode;
 }
 
 export type GroupInput = Omit<Group, "id">;

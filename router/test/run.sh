@@ -17,7 +17,7 @@ case ${TEST_SHELL:-sh} in
 busybox)
 	# Put BusyBox applets first in PATH so the agent uses them, as on the router.
 	mkdir "$work/bin"
-	for applet in cat date dd grep head ls mktemp rm tail; do
+	for applet in awk cat date dd grep head ln ls mkdir mktemp readlink rm tail wc; do
 		ln -s "$(command -v busybox)" "$work/bin/$applet"
 	done
 	PATH="$work/bin:$PATH"
@@ -42,12 +42,35 @@ agent_run() {
 	# shellcheck disable=SC2086 # run_shell may be "busybox sh"
 	FOCUS_LEASES="$work/dhcp.leases" FOCUS_ARP="$work/arp" \
 		FOCUS_CONNTRACK="$work/nf_conntrack" FOCUS_QUERYLOG="$work/querylog.json" \
+		FOCUS_NFT="$work/fake/nft" FOCUS_IP="$work/fake/ip" FOCUS_STATE="$work/state" \
 		TMPDIR="$work" $run_shell "$agent" "$@"
+}
+
+# The fake nft keeps a copy of each script it is given and fails when
+# $work/nft-fails exists; the fake ip reports the router's addresses.
+make_fakes() {
+	mkdir -p "$work/fake"
+	cat >"$work/fake/nft" <<FAKE
+#!/bin/sh
+[ "\$1" = -f ] || exit 9
+echo call >>"$work/nft-calls"
+cat "\$2" >"$work/applied.nft"
+if [ -e "$work/nft-fails" ]; then echo "Error: synthetic failure" >&2; exit 1; fi
+FAKE
+	cat >"$work/fake/ip" <<FAKE
+#!/bin/sh
+[ -e "$work/ip-fails" ] && exit 1
+echo "1: lo    inet 127.0.0.1/8 scope host lo"
+echo "4: wan    inet 198.51.100.2/24 brd 198.51.100.255 scope global wan"
+echo "5: br-lan    inet 10.20.0.1/24 brd 10.20.0.255 scope global br-lan"
+FAKE
+	chmod +x "$work/fake/nft" "$work/fake/ip"
 }
 
 reset_fixtures() {
 	find "$work" -mindepth 1 -maxdepth 1 ! -name bin -exec rm -rf {} +
 	cp "$fixtures"/* "$work/"
+	make_fakes
 }
 
 # shellcheck disable=SC2046 # split ls columns
@@ -86,7 +109,8 @@ begin() {
 }
 
 begin "rejects unknown commands"
-expect_status 2 apply
+expect_status 2 status
+expect_status 2 apply now
 expect_status 2
 expect_status 2 snapshot
 expect_status 2 snapshot 1
@@ -270,6 +294,139 @@ done
 begin "seeking read honours the cap from a mid-block offset"
 big_querylog "$work/querylog.json"
 expect_same_bytes "$work/querylog.json" $((3 * 65536 + 7))
+
+# --- apply -----------------------------------------------------------------
+
+# apply_with <want-status> <printf format> runs apply on that input.
+apply_with() {
+	want=$1
+	shift
+	# shellcheck disable=SC2059 # the input is the format
+	printf "$@" >"$work/input"
+	expect_status "$want" apply <"$work/input"
+}
+nft_calls() { if [ -e "$work/nft-calls" ]; then wc -l <"$work/nft-calls" | tr -d ' '; else echo 0; fi; }
+
+begin "apply builds one transaction that replaces the table"
+apply_with 0 'focus-apply 1\nlan 02:00:00:00:00:01 203.0.113.10 180\nlan 02:00:00:00:00:01 203.0.113.11 60\nwg 10.99.0.2 203.0.113.10 120\nend\n'
+[ "$(cat "$work/out")" = "@@focus-apply 1
+applied 2 1" ] || fail "output: $(cat "$work/out")"
+[ "$(nft_calls)" = 1 ] || fail "nft calls: $(nft_calls)"
+[ "$(head -n 2 "$work/applied.nft" | tr '\n' '|')" = 'table inet focus|delete table inet focus|' ] ||
+	fail "script does not start by replacing the table"
+grep -q '02:00:00:00:00:01 . 203.0.113.10 timeout 180s' "$work/applied.nft" || fail "lan element missing"
+grep -q '10.99.0.2 . 203.0.113.10 timeout 120s' "$work/applied.nft" || fail "wg element missing"
+grep -q 'type filter hook forward priority filter - 1; policy accept;' "$work/applied.nft" || fail "base chain missing"
+grep -q 'ct direction original ether saddr . ip daddr @lan jump deny' "$work/applied.nft" || fail "lan rule missing"
+grep -q 'ct direction original meta iiftype != ether ip saddr . ip daddr @wg jump deny' "$work/applied.nft" || fail "wg rule missing"
+grep -q 'meta l4proto tcp reject with tcp reset' "$work/applied.nft" || fail "tcp reset missing"
+[ -z "$(find "$work/state" -mindepth 1)" ] || fail "state left behind: $(find "$work/state" -mindepth 1)"
+
+begin "apply with only LAN devices has no WireGuard set or rule"
+apply_with 0 'focus-apply 1\nlan 02:00:00:00:00:01 203.0.113.10 5\nend\n'
+grep -q '@wg' "$work/applied.nft" && fail "wg rule without wg elements"
+[ "$(grep -c 'jump deny' "$work/applied.nft")" = 1 ] || fail "expected one rule"
+
+begin "apply with no elements deletes the table"
+apply_with 0 'focus-apply 1\nend\n'
+[ "$(tail -n 1 "$work/out")" = "applied 0 0" ] || fail "output: $(cat "$work/out")"
+[ "$(cat "$work/applied.nft")" = "table inet focus
+delete table inet focus" ] || fail "script: $(cat "$work/applied.nft")"
+
+begin "apply takes the command from SSH_ORIGINAL_COMMAND"
+printf 'focus-apply 1\nend\n' >"$work/input"
+SSH_ORIGINAL_COMMAND='apply' expect_status 0 ignored <"$work/input"
+SSH_ORIGINAL_COMMAND='apply x' expect_status 2 ignored <"$work/input"
+
+# Each of these must be refused as a whole with status 3, without running nft.
+begin "apply rejects malformed and hostile input without running nft"
+ok='lan 02:00:00:00:00:01 203.0.113.10 60'
+while IFS='|' read -r why input; do
+	apply_with 3 "$input"
+	[ "$(nft_calls)" = 0 ] || fail "$why: nft ran"
+	grep -q 'invalid apply input' "$work/err" || fail "$why: message: $(cat "$work/err")"
+done <<CASES
+empty input|
+no header|$ok\\nend\\n
+wrong version|focus-apply 2\\nend\\n
+header with spaces|focus-apply 1 \\nend\\n
+truncated (no end)|focus-apply 1\\n$ok\\n
+text after end|focus-apply 1\\nend\\n$ok\\n
+blank line|focus-apply 1\\n\\nend\\n
+carriage return|focus-apply 1\\r\\nend\\r\\n
+tab separated|focus-apply 1\\nlan\\t02:00:00:00:00:01 203.0.113.10 60\\nend\\n
+double space|focus-apply 1\\nlan  02:00:00:00:00:01 203.0.113.10 60\\nend\\n
+trailing space|focus-apply 1\\n$ok \\nend\\n
+extra field|focus-apply 1\\n$ok 1\\nend\\n
+missing field|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10\\nend\\n
+unknown kind|focus-apply 1\\nip 02:00:00:00:00:01 203.0.113.10 60\\nend\\n
+upper-case MAC|focus-apply 1\\nlan 02:00:00:00:00:0A 203.0.113.10 60\\nend\\n
+short MAC|focus-apply 1\\nlan 02:00:00:00:01 203.0.113.10 60\\nend\\n
+multicast MAC|focus-apply 1\\nlan 01:00:5e:00:00:01 203.0.113.10 60\\nend\\n
+broadcast MAC|focus-apply 1\\nlan ff:ff:ff:ff:ff:ff 203.0.113.10 60\\nend\\n
+zero MAC|focus-apply 1\\nlan 00:00:00:00:00:00 203.0.113.10 60\\nend\\n
+octet over 255|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.256 60\\nend\\n
+leading zero|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.010 60\\nend\\n
+CIDR|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.0/24 60\\nend\\n
+IPv6|focus-apply 1\\nlan 02:00:00:00:00:01 2001:db8::1 60\\nend\\n
+private destination|focus-apply 1\\nlan 02:00:00:00:00:01 192.168.1.10 60\\nend\\n
+private 172.16/12|focus-apply 1\\nlan 02:00:00:00:00:01 172.20.0.1 60\\nend\\n
+shared 100.64/10|focus-apply 1\\nlan 02:00:00:00:00:01 100.100.100.100 60\\nend\\n
+loopback|focus-apply 1\\nlan 02:00:00:00:00:01 127.0.0.1 60\\nend\\n
+this network|focus-apply 1\\nlan 02:00:00:00:00:01 0.0.0.0 60\\nend\\n
+link-local|focus-apply 1\\nlan 02:00:00:00:00:01 169.254.1.1 60\\nend\\n
+multicast|focus-apply 1\\nlan 02:00:00:00:00:01 224.0.0.251 60\\nend\\n
+broadcast|focus-apply 1\\nlan 02:00:00:00:00:01 255.255.255.255 60\\nend\\n
+router WAN address|focus-apply 1\\nlan 02:00:00:00:00:01 198.51.100.2 60\\nend\\n
+public tunnel address|focus-apply 1\\nwg 203.0.113.5 203.0.113.10 60\\nend\\n
+zero seconds|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10 0\\nend\\n
+too many seconds|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10 901\\nend\\n
+negative seconds|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10 -5\\nend\\n
+seconds with unit|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10 60s\\nend\\n
+exponent seconds|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10 1e2\\nend\\n
+duplicate element|focus-apply 1\\n$ok\\n$ok\\nend\\n
+nft injection|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10 60;flush ruleset\\nend\\n
+brace injection|focus-apply 1\\nlan 02:00:00:00:00:01 203.0.113.10} 60\\nend\\n
+shell injection|focus-apply 1\\nlan \$(reboot) 203.0.113.10 60\\nend\\n
+CASES
+
+begin "apply refuses more than 4096 elements"
+awk 'BEGIN { print "focus-apply 1"; for (i = 0; i < 4097; i++) printf "lan 02:00:00:00:%02x:%02x 203.0.113.10 60\n", int(i / 256), i % 256; print "end" }' >"$work/input"
+expect_status 3 apply <"$work/input"
+[ "$(nft_calls)" = 0 ] || fail "nft ran"
+awk 'BEGIN { print "focus-apply 1"; for (i = 0; i < 4096; i++) printf "lan 02:00:00:00:%02x:%02x 203.0.113.10 60\n", int(i / 256), i % 256; print "end" }' >"$work/input"
+expect_status 0 apply <"$work/input"
+[ "$(tail -n 1 "$work/out")" = "applied 4096 0" ] || fail "4096 elements: $(tail -n 1 "$work/out")"
+
+begin "apply refuses input over 256 KiB"
+awk 'BEGIN { print "focus-apply 1"; for (i = 0; i < 9000; i++) print "lan 02:00:00:00:00:01 203.0.113.10 60"; print "end" }' >"$work/input"
+expect_status 3 apply <"$work/input"
+grep -q 'larger than' "$work/err" || fail "message: $(cat "$work/err")"
+[ "$(nft_calls)" = 0 ] || fail "nft ran"
+
+begin "apply reports an nft failure"
+touch "$work/nft-fails"
+apply_with 4 'focus-apply 1\nlan 02:00:00:00:00:01 203.0.113.10 60\nend\n'
+grep -q 'nft failed: Error: synthetic failure' "$work/err" || fail "message: $(cat "$work/err")"
+[ -z "$(find "$work/state" -mindepth 1)" ] || fail "state left behind"
+
+begin "apply fails when the router's addresses cannot be read"
+touch "$work/ip-fails"
+apply_with 4 'focus-apply 1\nend\n'
+[ "$(nft_calls)" = 0 ] || fail "nft ran"
+
+begin "apply refuses to overlap a running apply and takes over a stale lock"
+mkdir -p "$work/state"
+sleep 30 &
+sleeper=$!
+ln -s "$sleeper" "$work/state/apply.lock"
+apply_with 5 'focus-apply 1\nend\n'
+[ "$(nft_calls)" = 0 ] || fail "nft ran while locked"
+kill "$sleeper"
+wait "$sleeper" 2>/dev/null || true
+apply_with 0 'focus-apply 1\nend\n'
+[ -e "$work/state/apply.lock" ] && fail "lock left behind"
+[ "$(nft_calls)" = 1 ] || fail "stale lock not taken over"
 
 echo "$tests tests, $failures failures (${TEST_SHELL:-sh})"
 [ "$failures" -eq 0 ]

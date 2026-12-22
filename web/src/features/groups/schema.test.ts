@@ -26,6 +26,12 @@ describe("groupSchema", () => {
     expect(e["domains.2.suffix"]).toBe("Not a domain name");
   });
 
+  it("defaults to shadow mode and knows only the two modes", () => {
+    expect(emptyGroup.mode).toBe("shadow");
+    expect(errors({ ...valid, mode: "enforce" })).toEqual({});
+    expect(errors({ ...valid, mode: "block" as "enforce" }).mode).toBeDefined();
+  });
+
   it("accepts every domain class", () => {
     for (const c of ["strong", "shared", "exempt_marker", "cohosted"] as const) {
       expect(errors({ ...valid, domains: [{ suffix: "news.example", class: c }] })).toEqual({});

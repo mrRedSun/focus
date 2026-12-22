@@ -3,6 +3,8 @@ import type { Device } from "@/features/devices/types";
 
 export interface Me {
   user: string;
+  /** May change people, devices, groups and blocks (proxy.admin_users). */
+  admin: boolean;
   client_ip: string;
   timezone: string;
   /** True before the server has read the router for the first time. */

@@ -21,12 +21,23 @@ type GroupStore interface {
 // Groups edits the domain catalogue, thresholds and quotas. Changes apply
 // from the next poll; past days change only after a replay.
 type Groups struct {
-	store GroupStore
-	now   func() time.Time
+	store   GroupStore
+	now     func() time.Time
+	changed func()
 }
 
 // NewGroups returns the groups service.
 func NewGroups(s GroupStore, now func() time.Time) *Groups { return &Groups{store: s, now: now} }
+
+// OnChange sets a function to call after a group was created or changed
+// (the enforcement kick: a group switched to shadow is unblocked at once).
+func (g *Groups) OnChange(f func()) { g.changed = f }
+
+func (g *Groups) notify() {
+	if g.changed != nil {
+		g.changed()
+	}
+}
 
 // List returns every group.
 func (g *Groups) List(ctx context.Context) ([]domain.Group, error) { return g.store.ListGroups(ctx) }
@@ -43,7 +54,11 @@ func (g *Groups) Create(ctx context.Context, in domain.Group) (domain.Group, err
 		return domain.Group{}, err
 	}
 	clean.ID = 0
-	return g.store.CreateGroup(ctx, clean, g.now())
+	created, err := g.store.CreateGroup(ctx, clean, g.now())
+	if err == nil {
+		g.notify()
+	}
+	return created, err
 }
 
 // Update validates and replaces a group's settings and domains.
@@ -56,6 +71,7 @@ func (g *Groups) Update(ctx context.Context, id domain.GroupID, in domain.Group)
 	if err := g.store.UpdateGroup(ctx, clean, g.now()); err != nil {
 		return domain.Group{}, err
 	}
+	g.notify()
 	return g.store.GetGroup(ctx, id)
 }
 

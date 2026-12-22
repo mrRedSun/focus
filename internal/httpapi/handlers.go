@@ -13,7 +13,7 @@ func (a *api) me(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toMe(me, a.tz))
+	writeJSON(w, http.StatusOK, toMe(me, a.tz, id.Admin))
 }
 
 func (a *api) listPeople(w http.ResponseWriter, r *http.Request) {
@@ -217,4 +217,18 @@ func (a *api) collector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toCollector(v))
+}
+
+func (a *api) unblock(w http.ResponseWriter, r *http.Request) {
+	var in unblockInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	u, err := a.svc.Enforcement.Unblock(r.Context(), identityFrom(r.Context()).User, in.PersonID, in.GroupID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toUnblock(u))
 }

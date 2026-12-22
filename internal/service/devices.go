@@ -38,6 +38,7 @@ type Devices struct {
 	resolver   Resolver
 	clientNets []netip.Prefix
 	now        func() time.Time
+	changed    func()
 }
 
 // NewDevices returns the devices service. clientNets are the LAN/VPN
@@ -45,6 +46,16 @@ type Devices struct {
 // device.
 func NewDevices(s DeviceStore, r Resolver, clientNets []netip.Prefix, now func() time.Time) *Devices {
 	return &Devices{store: s, resolver: r, clientNets: clientNets, now: now}
+}
+
+// OnChange sets a function to call after a device's owner or ignored flag
+// changed (the enforcement kick: a reassigned device's blocks change).
+func (d *Devices) OnChange(f func()) { d.changed = f }
+
+func (d *Devices) notify() {
+	if d.changed != nil {
+		d.changed()
+	}
 }
 
 // DeviceView is a device with what is known about its catalogue traffic.
@@ -112,6 +123,7 @@ func (d *Devices) Update(ctx context.Context, id domain.DeviceID, label string, 
 	if err := d.store.UpdateDevice(ctx, id, clean, person, d.now()); err != nil {
 		return domain.Device{}, err
 	}
+	d.notify()
 	return d.store.GetDevice(ctx, id)
 }
 
@@ -128,6 +140,7 @@ func (d *Devices) SetIgnored(ctx context.Context, id domain.DeviceID, ignored bo
 	if err := d.store.SetDeviceIgnored(ctx, id, ignored); err != nil {
 		return domain.Device{}, err
 	}
+	d.notify()
 	return d.store.GetDevice(ctx, id)
 }
 
@@ -201,9 +214,13 @@ func (d *Devices) Claim(ctx context.Context, user string, ip netip.Addr, person 
 	if !me.Resolved {
 		return domain.Device{}, domain.Problems{"client": "this address is not in the router's leases or ARP table"}.Err()
 	}
-	return d.store.ClaimDevice(ctx, store.Claim{
+	dev, err := d.store.ClaimDevice(ctx, store.Claim{
 		Key: me.Key, IP: ip, Person: person, Label: clean, ClaimedBy: user, At: d.now(),
 	})
+	if err == nil {
+		d.notify()
+	}
+	return dev, err
 }
 
 func (d *Devices) checkPerson(ctx context.Context, person *domain.PersonID) error {

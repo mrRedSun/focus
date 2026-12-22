@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Enforcement (phase 3). Per group mode `shadow` (default; existing groups
+  are migrated to it) or `enforce`, on the Groups page. An enforced group's
+  block is applied on the router for the person's assigned devices until the
+  quota's own block end: router agent `apply` (strict stdin grammar, one
+  `nft -f` transaction, own table `inet focus` just before fw4, reject with
+  TCP reset or ICMP, element lifetimes of at most three poll intervals, so
+  blocks lift by themselves when the server stops). Only exact addresses
+  the shared table attributes to the group alone with at least
+  `enforcement.min_sightings` (default 3) strong sightings are blocked;
+  co-hosted names do not count. Applies use their own SSH connection; an
+  old agent is reported as unavailable and collection goes on.
+- Today shows the router's real state of a block (applied with its
+  addresses, pending, failed with the error, unavailable) and offers
+  "Unblock for today" with a confirmation; unblocks are logged. History
+  shows router-confirmed blocks next to would-be blocks; the Collector page
+  shows the latest apply.
+- `proxy.admin_users`: only these dashboard users may change people,
+  devices, groups and blocks (empty keeps today's behaviour, with a warning).
+
 - Router agent `focus-agent snapshot <inode> <offset>` (BusyBox `ash`):
   leases, ARP, LAN/VPN conntrack lines and the query log tail with rotation
   handling and an 8 MiB cap; tests under dash and BusyBox.

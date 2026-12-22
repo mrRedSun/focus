@@ -155,12 +155,17 @@ type GroupCollision struct {
 }
 
 // SharedSighting is how often and when an address answered a group's
-// strong-class names.
+// strong-class or co-hosted names.
 type SharedSighting struct {
 	Group     GroupID
 	FirstSeen time.Time
 	LastSeen  time.Time
 	Sightings int
+	// StrongSightings and StrongLastSeen count only the strong-class
+	// answers among them, so an address known only through a co-hosted
+	// name can be told apart (it must never be blocked).
+	StrongSightings int
+	StrongLastSeen  time.Time
 }
 
 // SharedChanges is what changed in the shared address table since it was

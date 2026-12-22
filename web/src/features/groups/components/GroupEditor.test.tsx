@@ -16,6 +16,7 @@ const reddit: Group = {
     gap_bridge_min: 2,
   },
   quota: { model: "rolling", limit_min: 20, reset_at: "", window_min: 120, block_min: 30 },
+  mode: "shadow",
 };
 
 describe("GroupEditor", () => {
@@ -45,7 +46,28 @@ describe("GroupEditor", () => {
       name: "Reddit",
       domains: [{ suffix: "reddit.com", class: "strong" }, { suffix: "redd.it", class: "strong" }],
       quota: { model: "rolling", limit_min: 25, reset_at: "", window_min: 120, block_min: 30 },
+      mode: "shadow",
     });
+  });
+
+  it("explains each blocking mode and keeps an enforced group enforced", async () => {
+    const enforced: Group = { ...reddit, mode: "enforce" };
+    const calls = mockApi({ "PUT /api/groups/1": enforced });
+    renderWithProviders(<GroupEditor group={enforced} onSaved={vi.fn()} />);
+    expect(screen.getByText(/Shared CDN and front-end addresses are never blocked/)).toBeInTheDocument();
+    const limit = screen.getByLabelText("Limit (minutes)");
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "21");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({ mode: "enforce" });
+    });
+  });
+
+  it("starts new groups in shadow mode", () => {
+    mockApi({});
+    renderWithProviders(<GroupEditor group={null} onSaved={vi.fn()} />);
+    expect(screen.getByText(/Nothing is blocked/)).toBeInTheDocument();
   });
 
   it("blocks invalid input before it reaches the server", async () => {

@@ -37,6 +37,11 @@ proxy:
   # Only these peers may assert Remote-User, X-Real-Ip and X-Forwarded-For
   # (the reverse proxy running forward-auth).
   trusted_cidrs: [172.16.0.0/12]
+  # Dashboard users (Remote-User) who may change people, devices, groups and
+  # blocks ("Unblock for today"). Everyone else can only look. Empty lets
+  # every authenticated user change everything: set it before a limited
+  # person gets dashboard access.
+  admin_users: [owner]
 
 attribution:
   # How long a resolved address stays attributed after its last lookup
@@ -63,6 +68,13 @@ attribution:
   shared_min_sightings: 2
   # At most this many addresses; drops are shown on the Collector page.
   shared_max_entries: 200000
+
+enforcement:
+  # Blocks apply only to groups switched to "enforce" on the Groups page.
+  # An address is blocked for a group only when the shared address table
+  # saw it answer that group's strong names at least this often, and nothing
+  # else, within shared_retention (co-hosted names do not count).
+  min_sightings: 3
 
 notifier:
   # Reserved for warnings in phase 3; not used in shadow mode.

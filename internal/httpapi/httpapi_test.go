@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/mrRedSun/focus/internal/catalogue"
 	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/enforce"
 	"github.com/mrRedSun/focus/internal/ledger"
 	"github.com/mrRedSun/focus/internal/service"
 	"github.com/mrRedSun/focus/internal/store"
@@ -29,6 +31,13 @@ const (
 
 var trusted = []netip.Prefix{netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("192.0.2.11/32")}
 
+type fakeRunner struct{ kicks int }
+
+func (f *fakeRunner) View() enforce.View {
+	return enforce.View{Status: domain.EnforcementStatus{State: domain.ApplyOK, LANElements: 2}}
+}
+func (f *fakeRunner) Kick() { f.kicks++ }
+
 type resolver struct{}
 
 func (resolver) ResolveDevice(ip netip.Addr) (domain.DeviceKey, string, bool, error) {
@@ -40,6 +49,11 @@ func (resolver) ResolveDevice(ip netip.Addr) (domain.DeviceKey, string, bool, er
 
 func newHandler(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
+	return newHandlerWith(t, nil)
+}
+
+func newHandlerWith(t *testing.T, admins []string) (http.Handler, *store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "focus.db"))
 	if err != nil {
@@ -50,15 +64,18 @@ func newHandler(t *testing.T) (http.Handler, *store.Store) {
 		t.Fatal(err)
 	}
 	now := func() time.Time { return t0 }
+	led := ledger.New(s, time.UTC)
+	runner := &fakeRunner{}
 	svc := Services{
-		People:    service.NewPeople(s, now),
-		Devices:   service.NewDevices(s, resolver{}, []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}, now),
-		Groups:    service.NewGroups(s, now),
-		Dashboard: service.NewDashboard(s, ledger.New(s, time.UTC), time.UTC, now),
-		Status:    service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true}, now),
+		People:      service.NewPeople(s, now),
+		Devices:     service.NewDevices(s, resolver{}, []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}, now),
+		Groups:      service.NewGroups(s, now),
+		Dashboard:   service.NewDashboard(s, led, time.UTC, now).WithEnforcement(runner),
+		Status:      service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true, BlockMinSightings: 3}, now).WithEnforcement(runner),
+		Enforcement: service.NewEnforcement(s, led, runner, slog.New(slog.NewTextHandler(io.Discard, nil)), now),
 	}
 	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>ui</html>") })
-	return New(svc, Options{TrustedProxies: trusted, Timezone: "UTC", UI: ui}), s
+	return New(svc, Options{TrustedProxies: trusted, AdminUsers: admins, Timezone: "UTC", UI: ui}), s
 }
 
 type req struct {
@@ -388,5 +405,123 @@ func TestReadiness(t *testing.T) {
 	}
 	if other := collisions[1].(map[string]any)["causes"].([]any); len(other) != 0 {
 		t.Fatalf("collisions[1] = %v", collisions[1])
+	}
+}
+
+func TestGroupMode(t *testing.T) {
+	h, _ := newHandler(t)
+	w, out := do(t, h, req{method: "GET", path: "/api/groups/1"})
+	if w.Code != 200 || out["mode"] != "shadow" {
+		t.Fatalf("get = %d %v", w.Code, out)
+	}
+	var g groupDTO
+	_ = json.Unmarshal(w.Body.Bytes(), &g)
+	in := groupInput{Name: g.Name, Domains: g.Domains, Detection: g.Detection, Quota: g.Quota, Mode: "enforce"}
+	body, _ := json.Marshal(in)
+	if w, out := do(t, h, req{method: "PUT", path: "/api/groups/1", body: string(body)}); w.Code != 200 || out["mode"] != "enforce" {
+		t.Fatalf("enforce = %d %v", w.Code, out)
+	}
+	in.Mode = "block"
+	body, _ = json.Marshal(in)
+	if w, out := do(t, h, req{method: "PUT", path: "/api/groups/1", body: string(body)}); w.Code != 400 ||
+		out["error"].(map[string]any)["fields"].(map[string]any)["mode"] == nil {
+		t.Fatalf("bad mode = %d %v", w.Code, out)
+	}
+	// An omitted mode is shadow.
+	in.Mode = ""
+	body, _ = json.Marshal(in)
+	if w, out := do(t, h, req{method: "PUT", path: "/api/groups/1", body: string(body)}); w.Code != 200 || out["mode"] != "shadow" {
+		t.Fatalf("omitted mode = %d %v", w.Code, out)
+	}
+}
+
+func TestUnblockEndpoint(t *testing.T) {
+	h, s := newHandler(t)
+	ctx := context.Background()
+	p, _ := s.CreatePerson(ctx, "Sam", t0)
+	key := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
+	if _, err := s.ClaimDevice(ctx, store.Claim{Key: key, IP: netip.MustParseAddr(phoneIP), Person: p.ID, At: t0.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"person_id":%d,"group_id":1}`, p.ID)
+	if w, out := do(t, h, req{method: "POST", path: "/api/unblocks", body: body}); w.Code != 400 ||
+		!strings.Contains(fmt.Sprint(out), "shadow mode") {
+		t.Fatalf("shadow = %d %v", w.Code, out)
+	}
+	g, _ := s.GetGroup(ctx, 1)
+	g.Mode = domain.ModeEnforce
+	if err := s.UpdateGroup(ctx, g, t0); err != nil {
+		t.Fatal(err)
+	}
+	if w, out := do(t, h, req{method: "POST", path: "/api/unblocks", body: body}); w.Code != 400 ||
+		!strings.Contains(fmt.Sprint(out), "not blocked") {
+		t.Fatalf("not blocked = %d %v", w.Code, out)
+	}
+	m := domain.MinuteOf(t0)
+	var usage []domain.UsageDelta
+	for i := range 40 {
+		usage = append(usage, domain.UsageDelta{Device: key, Group: 1, Minute: m - 40 + domain.Minute(i), Bytes: 400_000})
+	}
+	if err := s.CommitPoll(ctx, store.PollCommit{Sightings: []domain.DeviceSighting{{Key: key, IP: netip.MustParseAddr(phoneIP), At: t0}}, Usage: usage}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.New(s, time.UTC).Recompute(ctx, domain.MinuteRange{From: m - 120, To: m + 1}, m); err != nil {
+		t.Fatal(err)
+	}
+	w, out := do(t, h, req{method: "POST", path: "/api/unblocks", body: body})
+	if w.Code != 201 || out["created_by"] != "alex" || out["until"] != "2026-12-22T04:00:00Z" {
+		t.Fatalf("unblock = %d %v", w.Code, out)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: "/api/unblocks", body: body}); w.Code != 409 {
+		t.Fatalf("again = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: "/api/unblocks", body: `{"person_id":1,"group_id":1,"until":"2030-01-01T00:00:00Z"}`}); w.Code != 400 {
+		t.Fatalf("a client-chosen end = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: "/api/unblocks", body: body, headers: map[string]string{"Sec-Fetch-Site": "cross-site"}}); w.Code != 403 {
+		t.Fatalf("cross-site = %d", w.Code)
+	}
+
+	w, today := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/today?person=%d", p.ID)})
+	groups := today["groups"].([]any)
+	if w.Code != 200 || groups[0].(map[string]any)["mode"] != "enforce" || groups[0].(map[string]any)["enforcement"] != nil {
+		t.Fatalf("today = %d %v", w.Code, today)
+	}
+	w, col := do(t, h, req{method: "GET", path: "/api/collector"})
+	enf := col["enforcement"].(map[string]any)
+	if w.Code != 200 || enf["state"] != "ok" || enf["lan_elements"] != 2.0 || enf["min_sightings"] != 3.0 {
+		t.Fatalf("collector = %d %v", w.Code, col)
+	}
+}
+
+func TestOnlyAdminsChangeThings(t *testing.T) {
+	h, _ := newHandlerWith(t, []string{"owner"})
+	viewer := map[string]string{"Remote-User": "alex"}
+	admin := map[string]string{"Remote-User": "owner"}
+	if w, me := do(t, h, req{method: "GET", path: "/api/me", headers: viewer}); w.Code != 200 || me["admin"] != false {
+		t.Fatalf("viewer me = %d %v", w.Code, me)
+	}
+	if w, me := do(t, h, req{method: "GET", path: "/api/me", headers: admin}); w.Code != 200 || me["admin"] != true {
+		t.Fatalf("admin me = %d %v", w.Code, me)
+	}
+	if w, _ := do(t, h, req{method: "GET", path: "/api/groups", headers: viewer}); w.Code != 200 {
+		t.Fatalf("viewer read = %d", w.Code)
+	}
+	for _, rq := range []req{
+		{method: "POST", path: "/api/people", body: `{"name":"Kim"}`},
+		{method: "PATCH", path: "/api/devices/1", body: `{"label":"x","person_id":null}`},
+		{method: "PUT", path: "/api/devices/1/ignored", body: `{"ignored":true}`},
+		{method: "POST", path: "/api/devices/claim", body: `{"person_id":1,"label":""}`},
+		{method: "POST", path: "/api/groups", body: `{}`},
+		{method: "PUT", path: "/api/groups/1", body: `{}`},
+		{method: "POST", path: "/api/unblocks", body: `{"person_id":1,"group_id":1}`},
+	} {
+		rq.headers = viewer
+		if w, _ := do(t, h, rq); w.Code != 403 {
+			t.Errorf("viewer %s %s = %d, want 403", rq.method, rq.path, w.Code)
+		}
+	}
+	if w, _ := do(t, h, req{method: "POST", path: "/api/people", body: `{"name":"Kim"}`, headers: admin}); w.Code != 201 {
+		t.Fatalf("admin create = %d", w.Code)
 	}
 }

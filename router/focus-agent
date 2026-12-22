@@ -1,11 +1,12 @@
 #!/bin/sh
-# focus-agent: read-only data source for the focus server.
+# focus-agent: data source and block applier for the focus server.
 #
 # Installed on the router as the forced command of the focus SSH key, so the
 # requested sub-command arrives in SSH_ORIGINAL_COMMAND. Only the sub-commands
 # below are accepted; anything else exits 2.
 #
 #   snapshot <querylog-inode> <querylog-offset>
+#   apply               reads the complete desired block state on stdin
 #
 # Output frame (see docs/DESIGN.md, "Router agent contract"):
 #
@@ -19,6 +20,22 @@
 #                       <part> is "rotated" (tail of querylog.json.1) or
 #                       "current" (querylog.json)
 #   @@end
+#
+# apply input (strict; any invalid line rejects the whole input and nothing
+# changes):
+#
+#   focus-apply 1
+#   lan <mac> <destination> <seconds>    a LAN device, matched by MAC
+#   wg <tunnel address> <destination> <seconds>
+#                                         a WireGuard peer, matched by address
+#   end
+#
+# MACs are lower-case and unicast; addresses are dotted quads; destinations
+# must be public unicast and not the router's own; seconds are 1 to
+# APPLY_MAX_TTL. The state is applied in one nft transaction that replaces
+# table inet focus (no element lines: the table is deleted). Output on
+# success: "@@focus-apply 1" and "applied <lan> <wg>". Exit status 3 means
+# invalid input, 4 nft or the router failed, 5 another apply is running.
 #
 # File locations can be overridden with FOCUS_* variables for tests. The SSH
 # server must not accept client-supplied environment variables (dropbear
@@ -35,9 +52,15 @@ CONNTRACK=${FOCUS_CONNTRACK:-/proc/net/nf_conntrack}
 QUERYLOG=${FOCUS_QUERYLOG:-/opt/adguardhome/data/querylog.json}
 # Matches the first src= of a line, which is the original-direction source.
 SRC_PATTERN=${FOCUS_SRC_PATTERN:-'^[^=]*src=(192\.168\.|10\.)'}
+NFT=${FOCUS_NFT:-nft}
+IP=${FOCUS_IP:-ip}
+STATE=${FOCUS_STATE:-/tmp/focus}
+APPLY_MAX_BYTES=262144
+APPLY_MAX_ELEMENTS=4096
+APPLY_MAX_TTL=900
 
 usage() {
-	echo "usage: focus-agent snapshot <querylog-inode> <querylog-offset>" >&2
+	echo "usage: focus-agent snapshot <querylog-inode> <querylog-offset> | apply" >&2
 	exit 2
 }
 
@@ -158,6 +181,169 @@ snapshot() {
 	echo "@@end"
 }
 
+# APPLY_AWK validates the apply input and prints the nft script. Every field
+# is checked against a fixed pattern before it is printed, numbers are
+# printed as numbers, and any problem ends with a message in errfile and
+# exit status 1 (nothing is printed to the script that could be applied).
+# shellcheck disable=SC2016 # awk program, expanded by awk
+APPLY_AWK='
+function bad(msg) {
+	print "line " NR ": " msg > errfile
+	failed = 1
+	exit 1
+}
+function private(a, b) {
+	return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127)
+}
+# refused reports why a destination must not be blocked, or "".
+function refused(ip,   o, a, b) {
+	split(ip, o, ".")
+	a = o[1] + 0
+	b = o[2] + 0
+	if (private(a, b)) return "private address"
+	if (a == 0 || a == 127) return "local address"
+	if (a == 169 && b == 254) return "link-local address"
+	if (a >= 224) return "multicast or reserved address"
+	if (a == 192 && b == 0 && o[3] + 0 == 0) return "reserved address"
+	if (a == 198 && (b == 18 || b == 19)) return "reserved address"
+	if (ip in own) return "router address"
+	return ""
+}
+BEGIN {
+	o = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])"
+	quad = "^" o "\\." o "\\." o "\\." o "$"
+	h = "[0-9a-f][0-9a-f]"
+	mac = "^" h ":" h ":" h ":" h ":" h ":" h "$"
+	n = split(ownlist, tmp, " ")
+	for (i = 1; i <= n; i++) own[tmp[i]] = 1
+	nlan = 0
+	nwg = 0
+}
+NR == 1 {
+	if ($0 != "focus-apply 1") bad("expected \"focus-apply 1\"")
+	next
+}
+ended { bad("text after end") }
+$0 == "end" { ended = 1; next }
+{
+	if (NF != 4 || $0 != $1 " " $2 " " $3 " " $4) bad("expected four fields separated by single spaces")
+	if ($1 == "lan") {
+		if ($2 !~ mac) bad("not a lower-case MAC")
+		if (index("13579bdf", substr($2, 2, 1)) > 0) bad("multicast MAC")
+		if ($2 == "00:00:00:00:00:00") bad("zero MAC")
+	} else if ($1 == "wg") {
+		if ($2 !~ quad) bad("not an IPv4 address")
+		split($2, s, ".")
+		if (!private(s[1] + 0, s[2] + 0)) bad("tunnel address must be private")
+	} else {
+		bad("unknown kind")
+	}
+	if ($3 !~ quad) bad("destination is not an IPv4 address")
+	why = refused($3)
+	if (why != "") bad("refused destination: " why)
+	if ($4 !~ /^[1-9][0-9]?[0-9]?$/ || $4 + 0 > maxttl) bad("seconds must be 1 to " maxttl)
+	k = $1 " " $2 " " $3
+	if (k in seen) bad("duplicate element")
+	seen[k] = 1
+	if (nlan + nwg >= maxel) bad("more than " maxel " elements")
+	if ($1 == "lan") lan[++nlan] = $2 " . " $3 " timeout " ($4 + 0) "s"
+	else wg[++nwg] = $2 " . " $3 " timeout " ($4 + 0) "s"
+}
+END {
+	if (failed) exit 1
+	if (NR == 0) bad("empty input")
+	if (!ended) bad("missing end (truncated input)")
+	print "table inet focus"
+	print "delete table inet focus"
+	if (nlan + nwg > 0) {
+		print "table inet focus {"
+		if (nlan > 0) {
+			print "\tset lan {\n\t\ttype ether_addr . ipv4_addr\n\t\tflags timeout"
+			printf "\t\telements = { "
+			for (i = 1; i <= nlan; i++) printf "%s%s", (i > 1 ? ",\n\t\t\t" : ""), lan[i]
+			print " }\n\t}"
+		}
+		if (nwg > 0) {
+			print "\tset wg {\n\t\ttype ipv4_addr . ipv4_addr\n\t\tflags timeout"
+			printf "\t\telements = { "
+			for (i = 1; i <= nwg; i++) printf "%s%s", (i > 1 ? ",\n\t\t\t" : ""), wg[i]
+			print " }\n\t}"
+		}
+		print "\tchain deny {"
+		print "\t\tmeta l4proto tcp reject with tcp reset"
+		print "\t\treject with icmp admin-prohibited"
+		print "\t}"
+		print "\tchain forward {"
+		print "\t\ttype filter hook forward priority filter - 1; policy accept;"
+		if (nlan > 0) print "\t\tct direction original ether saddr . ip daddr @lan jump deny"
+		if (nwg > 0) print "\t\tct direction original meta iiftype != ether ip saddr . ip daddr @wg jump deny"
+		print "\t}"
+		print "}"
+	}
+	print nlan " " nwg > countfile
+}'
+
+# router_addrs prints the router's own IPv4 addresses, space separated,
+# from the output of "ip -4 -o addr show" in file $1.
+router_addrs() {
+	awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { sub("/.*", "", $(i + 1)); printf "%s ", $(i + 1) } }' "$1"
+}
+
+LOCKED=
+
+# take_lock creates the apply lock, a symlink to the holder's PID (atomic
+# on every filesystem). A lock whose holder is gone (killed by SIGKILL) is
+# taken over once.
+take_lock() {
+	lock=$STATE/apply.lock
+	if ln -s "$$" "$lock" 2>/dev/null; then
+		LOCKED=$lock
+		return 0
+	fi
+	holder=$(readlink "$lock" 2>/dev/null || true)
+	if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+		return 1
+	fi
+	rm -f "$lock"
+	ln -s "$$" "$lock" 2>/dev/null || return 1
+	LOCKED=$lock
+}
+
+apply_cleanup() {
+	[ -z "$LOCKED" ] || rm -f "$LOCKED"
+	[ -z "${work:-}" ] || rm -rf "$work"
+}
+
+apply_fail() {
+	echo "focus-agent: $2" >&2
+	exit "$1"
+}
+
+apply() {
+	[ $# -eq 0 ] || usage
+	umask 077
+	mkdir -p "$STATE"
+	work=$(mktemp -d "$STATE/apply.XXXXXX")
+	trap apply_cleanup EXIT
+	trap 'exit 1' HUP INT TERM
+	head -c $((APPLY_MAX_BYTES + 1)) >"$work/in"
+	# shellcheck disable=SC2046
+	set -- $(wc -c <"$work/in")
+	[ "$1" -le "$APPLY_MAX_BYTES" ] || apply_fail 3 "invalid apply input: larger than $APPLY_MAX_BYTES bytes"
+	"$IP" -4 -o addr show >"$work/addrs" 2>/dev/null || apply_fail 4 "cannot read the router's addresses"
+	own=$(router_addrs "$work/addrs")
+	if ! awk -v maxel="$APPLY_MAX_ELEMENTS" -v maxttl="$APPLY_MAX_TTL" -v ownlist="$own" \
+		-v errfile="$work/err" -v countfile="$work/count" "$APPLY_AWK" "$work/in" >"$work/nft"; then
+		apply_fail 3 "invalid apply input: $(head -c 200 "$work/err" 2>/dev/null)"
+	fi
+	take_lock || apply_fail 5 "another apply is running"
+	if ! "$NFT" -f "$work/nft" 2>"$work/err"; then
+		apply_fail 4 "nft failed: $(head -c 300 "$work/err")"
+	fi
+	echo "@@focus-apply 1"
+	echo "applied $(cat "$work/count")"
+}
+
 if [ -n "${SSH_ORIGINAL_COMMAND:-}" ]; then
 	# shellcheck disable=SC2086 # split the client command into words (globbing is off)
 	set -- $SSH_ORIGINAL_COMMAND
@@ -168,5 +354,6 @@ cmd=$1
 shift
 case $cmd in
 snapshot) snapshot "$@" ;;
+apply) apply "$@" ;;
 *) usage ;;
 esac

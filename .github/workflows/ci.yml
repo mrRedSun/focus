@@ -71,17 +71,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install BusyBox (the router's shell and applets)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox
+      - name: Install BusyBox (the router's shell and applets) and nftables
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox nftables
       - name: Lint
         run: |
           sh -n router/focus-agent
           busybox sh -n router/focus-agent
-          shellcheck -s sh router/focus-agent router/test/run.sh
+          shellcheck -s sh router/focus-agent router/test/run.sh router/test/netns.sh
       - name: Test with dash
         run: router/test/run.sh
       - name: Test with BusyBox ash and applets
         run: TEST_SHELL=busybox router/test/run.sh
+      - name: Packet test in network namespaces (real nftables)
+        run: sudo router/test/netns.sh
 
   image:
     name: Image

@@ -16,13 +16,15 @@ type deviceTodayDTO struct {
 }
 
 type groupTodayDTO struct {
-	GroupID    domain.GroupID   `json:"group_id"`
-	Name       string           `json:"name"`
-	ChargedMin int              `json:"charged_min"`
-	Charged    []spanDTO        `json:"charged"`
-	Quota      quotaStateDTO    `json:"quota"`
-	Blocks     []blockDTO       `json:"would_be_blocks"`
-	Devices    []deviceTodayDTO `json:"devices"`
+	GroupID     domain.GroupID         `json:"group_id"`
+	Name        string                 `json:"name"`
+	Mode        domain.EnforcementMode `json:"mode"`
+	Enforcement *enforcementDTO        `json:"enforcement"`
+	ChargedMin  int                    `json:"charged_min"`
+	Charged     []spanDTO              `json:"charged"`
+	Quota       quotaStateDTO          `json:"quota"`
+	Blocks      []blockDTO             `json:"would_be_blocks"`
+	Devices     []deviceTodayDTO       `json:"devices"`
 }
 
 type todayDTO struct {
@@ -41,7 +43,8 @@ func toToday(t service.Today) todayDTO {
 	}
 	for _, g := range t.Groups {
 		gd := groupTodayDTO{
-			GroupID: g.Group.ID, Name: g.Group.Name, ChargedMin: g.ChargedMin, Charged: toSpans(g.Charged),
+			GroupID: g.Group.ID, Name: g.Group.Name, Mode: g.Group.Mode, Enforcement: toEnforcement(g.Enforcement, g.Status),
+			ChargedMin: g.ChargedMin, Charged: toSpans(g.Charged),
 			Quota: toQuotaState(g.Quota), Blocks: []blockDTO{}, Devices: []deviceTodayDTO{},
 		}
 		for _, b := range g.Blocks {
@@ -68,6 +71,7 @@ type historyGroupDTO struct {
 	SharedBytes     int64          `json:"shared_bytes"`
 	SharedActiveMin int            `json:"shared_active_min"`
 	WouldBeBlocks   int            `json:"would_be_blocks"`
+	EnforcedBlocks  int            `json:"enforced_blocks"`
 }
 
 type historyDayDTO struct {
@@ -98,6 +102,7 @@ func toHistory(h service.History) historyDTO {
 				GroupID: g.Group, ChargedMin: g.ChargedMin, ActiveDeviceMin: g.ActiveDeviceMin, ExemptMin: g.ExemptMin,
 				Bytes: g.Bytes, AmbiguousBytes: g.AmbiguousBytes, AmbiguousMin: g.AmbiguousMin,
 				SharedBytes: g.SharedBytes, SharedActiveMin: g.SharedActiveMin, WouldBeBlocks: g.WouldBeBlocks,
+				EnforcedBlocks: g.EnforcedBlocks,
 			})
 		}
 		out.Days = append(out.Days, day)
@@ -126,6 +131,19 @@ type collectorDTO struct {
 	PendingDropped  int                 `json:"pending_dropped"`
 	Shared          sharedTableDTO      `json:"shared"`
 	Collisions      []collisionGroupDTO `json:"collisions"`
+	Enforcement     routerApplyDTO      `json:"enforcement"`
+}
+
+type routerApplyDTO struct {
+	State           domain.ApplyState `json:"state"`
+	LastAttemptAt   *string           `json:"last_attempt_at"`
+	LastSuccessAt   *string           `json:"last_success_at"`
+	LastError       string            `json:"last_error"`
+	LANElements     int               `json:"lan_elements"`
+	WGElements      int               `json:"wg_elements"`
+	ActiveBlocks    int               `json:"active_blocks"`
+	DroppedElements int               `json:"dropped_elements"`
+	MinSightings    int               `json:"min_sightings"`
 }
 
 type collisionDTO struct {
@@ -167,6 +185,11 @@ func toCollector(v service.CollectorView) collectorDTO {
 		ParseErrors: v.ParseErrors, UnresolvedIPs: v.UnresolvedIPs, AttributionSize: v.AttributionSize,
 		PendingFlows: v.PendingFlows, BackfilledBytes: v.BackfilledBytes, PendingDropped: v.PendingDropped,
 		Shared: toSharedTable(v), Collisions: toCollisions(v),
+		Enforcement: routerApplyDTO{
+			State: v.Enforcement.State, LastAttemptAt: ts(v.Enforcement.LastAttemptAt), LastSuccessAt: ts(v.Enforcement.LastSuccessAt),
+			LastError: v.Enforcement.LastError, LANElements: v.Enforcement.LANElements, WGElements: v.Enforcement.WGElements,
+			ActiveBlocks: v.ActiveBlocks, DroppedElements: v.DroppedElements, MinSightings: v.BlockMinSightings,
+		},
 	}
 }
 
