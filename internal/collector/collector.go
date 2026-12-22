@@ -56,6 +56,11 @@ type Settings struct {
 	// and stored either way.
 	SharedFallback bool
 	Shared         attribution.SharedSettings
+	// BlockMinSightings is the strong sightings an address needs in the
+	// shared table before it may be blocked; BlockMaxAddresses bounds the
+	// blockable addresses per group.
+	BlockMinSightings int
+	BlockMaxAddresses int
 }
 
 const (
@@ -107,8 +112,15 @@ type Collector struct {
 	aligned   router.Cursor
 	lastPrune time.Time
 
+	// onPoll runs after every successful poll (the enforcement kick).
+	onPoll func()
+
 	mu        sync.RWMutex
 	neighbors netdata.Neighbors
+	// blockable is each group's blockable addresses as of the last poll;
+	// polled is set once there was one.
+	blockable map[domain.GroupID][]netip.Addr
+	polled    bool
 }
 
 // New returns a collector.
@@ -138,6 +150,19 @@ func (c *Collector) Run(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// OnPoll sets a function to call after every successful poll. Call it
+// before Run.
+func (c *Collector) OnPoll(f func()) { c.onPoll = f }
+
+// Blockable returns each group's blockable addresses as of the latest
+// successful poll (see attribution.SharedTable.Blockable); ok is false
+// before the first one. The maps are shared: callers must not modify them.
+func (c *Collector) Blockable() (map[domain.GroupID][]netip.Addr, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.blockable, c.polled
 }
 
 // ErrNoSnapshot is returned by ResolveDevice before the first snapshot.
@@ -217,6 +242,13 @@ func (c *Collector) Poll(ctx context.Context) error {
 		return fmt.Errorf("recompute: %w", err)
 	}
 	c.prune(ctx, now)
+	blockable := c.shared.Blockable(snap.Now, c.settings.BlockMinSightings, c.settings.BlockMaxAddresses)
+	c.mu.Lock()
+	c.blockable, c.polled = blockable, true
+	c.mu.Unlock()
+	if c.onPoll != nil {
+		c.onPoll()
+	}
 	return nil
 }
 

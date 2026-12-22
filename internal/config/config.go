@@ -46,6 +46,8 @@ type Config struct {
 	LocalNets []netip.Prefix
 	// TrustedProxies may set Remote-User and X-Forwarded-For.
 	TrustedProxies []netip.Prefix
+	// AdminUsers may change settings and blocks; empty means everyone.
+	AdminUsers []string
 	// AddressHold is the minimum time an attributed address is remembered.
 	AddressHold time.Duration
 	// BackfillWindow is how long the download bytes of a flow that is still
@@ -56,6 +58,9 @@ type Config struct {
 	BackfillMaxFlows int
 	// Shared configures the shared address table.
 	Shared Shared
+	// BlockMinSightings is the strong sightings an address needs in the
+	// shared table before it may be blocked (enforcement.min_sightings).
+	BlockMinSightings int
 	// NotifierURL is reserved for warnings in phase 3; unused in shadow mode.
 	NotifierURL string
 }
@@ -106,6 +111,7 @@ type file struct {
 	} `yaml:"networks"`
 	Proxy struct {
 		TrustedCIDRs []string `yaml:"trusted_cidrs"`
+		AdminUsers   []string `yaml:"admin_users"`
 	} `yaml:"proxy"`
 	Attribution struct {
 		MinHold          string `yaml:"min_hold"`
@@ -116,6 +122,9 @@ type file struct {
 		SharedMinSight   int    `yaml:"shared_min_sightings"`
 		SharedMaxEntries int    `yaml:"shared_max_entries"`
 	} `yaml:"attribution"`
+	Enforcement struct {
+		MinSightings int `yaml:"min_sightings"`
+	} `yaml:"enforcement"`
 	Notifier struct {
 		URL string `yaml:"url"`
 	} `yaml:"notifier"`
@@ -137,6 +146,7 @@ func defaults() file {
 	f.Attribution.SharedRetention = "336h" // 14 days
 	f.Attribution.SharedMinSight = 2
 	f.Attribution.SharedMaxEntries = 200_000
+	f.Enforcement.MinSightings = 3
 	return f
 }
 
@@ -188,6 +198,7 @@ func applyEnv(f *file, getenv func(string) string) error {
 		"FOCUS_WIREGUARD_CIDRS": &f.Networks.WireGuard,
 		"FOCUS_LOCAL_CIDRS":     &f.Networks.Local,
 		"FOCUS_PROXY_CIDRS":     &f.Proxy.TrustedCIDRs,
+		"FOCUS_ADMIN_USERS":     &f.Proxy.AdminUsers,
 	}
 	for name, dst := range lists {
 		if v := getenv(name); v != "" {
@@ -205,6 +216,7 @@ func applyEnv(f *file, getenv func(string) string) error {
 		"FOCUS_BACKFILL_MAX_FLOWS":   &f.Attribution.BackfillMaxFlows,
 		"FOCUS_SHARED_MIN_SIGHTINGS": &f.Attribution.SharedMinSight,
 		"FOCUS_SHARED_MAX_ENTRIES":   &f.Attribution.SharedMaxEntries,
+		"FOCUS_BLOCK_MIN_SIGHTINGS":  &f.Enforcement.MinSightings,
 	}
 	for name, dst := range ints {
 		if v := getenv(name); v != "" {
@@ -271,6 +283,10 @@ func (f file) validate() (Config, error) {
 	if c.Shared.MaxEntries < 1000 || c.Shared.MaxEntries > 2_000_000 {
 		bad("attribution.shared_max_entries", "must be 1000 to 2000000")
 	}
+	c.BlockMinSightings = f.Enforcement.MinSightings
+	if c.BlockMinSightings < 1 || c.BlockMinSightings > 1000 {
+		bad("enforcement.min_sightings", "must be 1 to 1000")
+	}
 
 	r := f.Router
 	c.Router = Router{Host: r.Host, Port: r.Port, User: r.User, KeyFile: r.KeyFile}
@@ -299,6 +315,13 @@ func (f file) validate() (Config, error) {
 	c.WireGuardNets = prefixes(f.Networks.WireGuard, "networks.wireguard", false, bad)
 	c.LocalNets = append(slices.Clone(c.ClientNets), prefixes(f.Networks.Local, "networks.local", false, bad)...)
 	c.TrustedProxies = prefixes(f.Proxy.TrustedCIDRs, "proxy.trusted_cidrs", true, bad)
+	for _, u := range f.Proxy.AdminUsers {
+		if u = strings.TrimSpace(u); u == "" || len(u) > 128 {
+			bad("proxy.admin_users", "names must be 1 to 128 characters")
+			continue
+		}
+		c.AdminUsers = append(c.AdminUsers, u)
+	}
 
 	if c.NotifierURL != "" {
 		u, err := url.Parse(c.NotifierURL)

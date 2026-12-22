@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/enforce"
 	"github.com/mrRedSun/focus/internal/store"
 )
 
@@ -19,9 +20,10 @@ type StatusStore interface {
 
 // Status reports collector health.
 type Status struct {
-	store    StatusStore
-	settings StatusSettings
-	now      func() time.Time
+	store       StatusStore
+	settings    StatusSettings
+	enforcement EnforcementViews
+	now         func() time.Time
 }
 
 // StatusSettings is the configuration the status view reports.
@@ -30,11 +32,20 @@ type StatusSettings struct {
 	// SharedFallback says whether flows are attributed through the shared
 	// address table.
 	SharedFallback bool
+	// BlockMinSightings is the strong sightings an address needs before it
+	// may be blocked.
+	BlockMinSightings int
 }
 
 // NewStatus returns the status service.
 func NewStatus(s StatusStore, settings StatusSettings, now func() time.Time) *Status {
 	return &Status{store: s, settings: settings, now: now}
+}
+
+// WithEnforcement adds the router's block state to the collector view.
+func (s *Status) WithEnforcement(v EnforcementViews) *Status {
+	s.enforcement = v
+	return s
 }
 
 // CollectorView is the collector status with derived readiness.
@@ -48,6 +59,12 @@ type CollectorView struct {
 	// Collisions are, per group, the causes that make its addresses
 	// ambiguous in the shared address table.
 	Collisions []store.GroupCollisions
+	// Enforcement is the latest apply's outcome and the number of active
+	// blocks.
+	Enforcement       domain.EnforcementStatus
+	ActiveBlocks      int
+	DroppedElements   int
+	BlockMinSightings int
 }
 
 // Collector returns the collector status.
@@ -64,10 +81,21 @@ func (s *Status) Collector(ctx context.Context) (CollectorView, error) {
 	if err != nil {
 		return CollectorView{}, err
 	}
-	return CollectorView{
+	v := CollectorView{
 		CollectorStatus: st, PollInterval: s.settings.PollInterval, Ready: s.fresh(st),
 		SharedFallback: s.settings.SharedFallback, SharedGroups: groups, Collisions: collisions,
-	}, nil
+		BlockMinSightings: s.settings.BlockMinSightings,
+	}
+	if s.enforcement != nil {
+		ev := s.enforcement.View()
+		v.Enforcement, v.DroppedElements = ev.Status, ev.Dropped
+		for _, b := range ev.Blocks {
+			if b.Status == enforce.StatusBlocking {
+				v.ActiveBlocks++
+			}
+		}
+	}
+	return v, nil
 }
 
 // Ready returns nil when the database answers and the last successful

@@ -25,6 +25,24 @@ export interface CollectorStatus {
   shared: SharedTable;
   /** Per group (by name), what makes its addresses ambiguous in the shared list. */
   collisions: CollisionGroup[];
+  enforcement: RouterApply;
+}
+
+/** The outcome of the latest block apply on the router. */
+export interface RouterApply {
+  /** "" before anything was applied (every group in shadow mode). */
+  state: "" | "ok" | "failed" | "unavailable";
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_error: string;
+  /** Elements the router holds after the last successful apply (MAC and WireGuard). */
+  lan_elements: number;
+  wg_elements: number;
+  active_blocks: number;
+  /** Elements left out because of the router's limit. */
+  dropped_elements: number;
+  /** Strong sightings an address needs before it may be blocked. */
+  min_sightings: number;
 }
 
 /** A looked-up name that answered some of a group's addresses, so their bytes do not count. */

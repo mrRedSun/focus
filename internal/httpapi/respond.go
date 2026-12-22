@@ -17,6 +17,7 @@ import (
 var (
 	errUnauthenticated = errors.New("authentication required")
 	errForbidden       = errors.New("cross-site request refused")
+	errNotAdmin        = errors.New("only dashboard admins can change this")
 	errMediaType       = errors.New("content type must be application/json")
 )
 
@@ -45,7 +46,7 @@ func statusOf(err error) (int, string) {
 		return http.StatusServiceUnavailable, "unavailable"
 	case errors.Is(err, errUnauthenticated):
 		return http.StatusUnauthorized, "unauthenticated"
-	case errors.Is(err, errForbidden):
+	case errors.Is(err, errForbidden), errors.Is(err, errNotAdmin):
 		return http.StatusForbidden, "forbidden"
 	case errors.Is(err, errMediaType):
 		return http.StatusUnsupportedMediaType, "unsupported_media_type"

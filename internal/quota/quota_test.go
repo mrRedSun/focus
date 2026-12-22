@@ -44,7 +44,7 @@ func TestDailyBlocksUntilReset(t *testing.T) {
 		t.Errorf("block = %+v", b)
 	}
 	st := ev.State
-	if !st.Blocked || st.BlockedUntil != b.End || st.UsedMin != 45 || st.RemainingMin != 0 {
+	if !st.Blocked || st.BlockedSince != b.Start || st.BlockedUntil != b.End || st.UsedMin != 45 || st.RemainingMin != 0 {
 		t.Errorf("state = %+v", st)
 	}
 	if st.WindowStart != at(loc, 2026, 12, 21, 4, 0) || st.NextReset != b.End {
@@ -217,6 +217,9 @@ func TestRolling(t *testing.T) {
 			}
 			if st.RemainingMin != max(q.LimitMin-tt.wantUsed, 0) || st.NextReset != 0 || st.Model != domain.QuotaRolling {
 				t.Errorf("state = %+v", st)
+			}
+			if st.Blocked && st.BlockedSince != ev.Blocks[len(ev.Blocks)-1].Start {
+				t.Errorf("blocked since %v, want the last block's start", st.BlockedSince)
 			}
 		})
 	}

@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +44,7 @@ type server struct {
 	conns    atomic.Int32
 	mu       sync.Mutex
 	commands []string
+	stdins   []string
 	live     []net.Conn
 	respond  func(cmd string) (stdout, stderr string, status uint32)
 }
@@ -99,10 +102,12 @@ func (s *server) handle(conn net.Conn, cfg *ssh.ServerConfig) {
 				}
 				n := binary.BigEndian.Uint32(req.Payload)
 				cmd := string(req.Payload[4 : 4+n])
+				_ = req.Reply(true, nil)
+				in, _ := io.ReadAll(ch) // the client always closes stdin
 				s.mu.Lock()
 				s.commands = append(s.commands, cmd)
+				s.stdins = append(s.stdins, string(in))
 				s.mu.Unlock()
-				_ = req.Reply(true, nil)
 				out, errOut, status := s.respond(cmd)
 				_, _ = ch.Write([]byte(out))
 				_, _ = ch.Stderr().Write([]byte(errOut))
@@ -239,5 +244,83 @@ func TestTimeout(t *testing.T) {
 	}
 	if l.client != nil {
 		t.Fatal("connection kept after a timeout")
+	}
+}
+
+func TestApplySendsTheStateOnStdin(t *testing.T) {
+	client := signer(t)
+	srv := newServer(t, client.PublicKey())
+	srv.respond = func(cmd string) (string, string, uint32) {
+		if cmd != "apply" {
+			return "", "usage", 2
+		}
+		return "@@focus-apply 1\napplied 1 1\n", "", 0
+	}
+	l := newLink(t, srv, client, srv.host.PublicKey())
+	res, err := l.Apply(context.Background(), []router.Element{
+		{Tunnel: netip.MustParseAddr("10.99.0.2"), Dest: netip.MustParseAddr("203.0.113.10"), TTL: 90 * time.Second},
+		{MAC: "02:00:00:00:00:0A", Dest: netip.MustParseAddr("203.0.113.10"), TTL: 2500 * time.Millisecond},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != (router.ApplyResult{LAN: 1, WG: 1}) {
+		t.Fatalf("result = %+v", res)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	want := "focus-apply 1\nlan 02:00:00:00:00:0a 203.0.113.10 2\nwg 10.99.0.2 203.0.113.10 90\nend\n"
+	if len(srv.stdins) != 1 || srv.stdins[0] != want {
+		t.Fatalf("stdin = %q", srv.stdins)
+	}
+}
+
+func TestApplyOnAnOldAgentIsUnsupported(t *testing.T) {
+	client := signer(t)
+	srv := newServer(t, client.PublicKey())
+	srv.respond = func(cmd string) (string, string, uint32) {
+		if strings.HasPrefix(cmd, "snapshot") {
+			return frame, "", 0
+		}
+		return "", "usage: focus-agent snapshot <querylog-inode> <querylog-offset>", 2
+	}
+	l := newLink(t, srv, client, srv.host.PublicKey())
+	if _, err := l.Apply(context.Background(), nil); !errors.Is(err, router.ErrUnsupported) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := l.Snapshot(context.Background(), router.Cursor{}); err != nil {
+		t.Fatalf("snapshot after an unsupported apply: %v", err)
+	}
+}
+
+func TestApplyReportsAgentErrors(t *testing.T) {
+	client := signer(t)
+	srv := newServer(t, client.PublicKey())
+	srv.respond = func(string) (string, string, uint32) {
+		return "", "focus-agent: nft failed: Error: Could not process rule", 4
+	}
+	l := newLink(t, srv, client, srv.host.PublicKey())
+	_, err := l.Apply(context.Background(), nil)
+	if err == nil || errors.Is(err, router.ErrUnsupported) || !strings.Contains(err.Error(), "nft failed") {
+		t.Fatalf("err = %v", err)
+	}
+	srv.respond = func(string) (string, string, uint32) { return "garbage\n", "", 0 }
+	if _, err := l.Apply(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "unexpected apply output") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestApplyRefusesInvalidElementsWithoutCallingTheRouter(t *testing.T) {
+	client := signer(t)
+	srv := newServer(t, client.PublicKey())
+	l := newLink(t, srv, client, srv.host.PublicKey())
+	_, err := l.Apply(context.Background(), []router.Element{{MAC: "02:00:00:00:00:01", Dest: netip.MustParseAddr("10.0.0.1"), TTL: time.Minute}})
+	if err == nil {
+		t.Fatal("private destination accepted")
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if len(srv.commands) != 0 {
+		t.Fatalf("router called: %v", srv.commands)
 	}
 }

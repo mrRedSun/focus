@@ -77,6 +77,9 @@ func TestLoadFile(t *testing.T) {
 	if c.Shared != (Shared{Fallback: true, Retention: 14 * 24 * time.Hour, MinSightings: 2, MaxEntries: 200_000}) {
 		t.Errorf("shared = %+v", c.Shared)
 	}
+	if c.BlockMinSightings != 3 {
+		t.Errorf("block min sightings = %d", c.BlockMinSightings)
+	}
 	// networks.local defaults to the client networks.
 	if len(c.LocalNets) != 2 || c.LocalNets[0] != c.ClientNets[0] {
 		t.Errorf("local = %v", c.LocalNets)
@@ -206,6 +209,8 @@ func TestInvalid(t *testing.T) {
 		},
 		"shared retention too short": {env: map[string]string{"FOCUS_SHARED_RETENTION": "30m"}, want: "attribution.shared_retention"},
 		"shared min sightings":       {env: map[string]string{"FOCUS_SHARED_MIN_SIGHTINGS": "0"}, want: "attribution.shared_min_sightings: must be 1 to 1000"},
+		"block min sightings":        {env: map[string]string{"FOCUS_BLOCK_MIN_SIGHTINGS": "0"}, want: "enforcement.min_sightings: must be 1 to 1000"},
+		"block min sightings text":   {env: map[string]string{"FOCUS_BLOCK_MIN_SIGHTINGS": "many"}, want: "FOCUS_BLOCK_MIN_SIGHTINGS"},
 		"shared max entries":         {env: map[string]string{"FOCUS_SHARED_MAX_ENTRIES": "10"}, want: "attribution.shared_max_entries: must be 1000 to 2000000"},
 		"shared max entries nan":     {env: map[string]string{"FOCUS_SHARED_MAX_ENTRIES": "many"}, want: "FOCUS_SHARED_MAX_ENTRIES"},
 		"shared fallback not bool":   {env: map[string]string{"FOCUS_SHARED_FALLBACK": "maybe"}, want: "FOCUS_SHARED_FALLBACK"},
@@ -248,5 +253,28 @@ func TestExampleConfigLoads(t *testing.T) {
 	}
 	if c.PollInterval != time.Minute || c.Router.Host != "router.example" || len(c.ClientNets) != 2 || len(c.LocalNets) != 3 {
 		t.Fatalf("example config = %+v", c)
+	}
+}
+
+func TestEnforcementSettings(t *testing.T) {
+	c, err := Load(writeConfig(t, validYAML(t)+"\nenforcement:\n  min_sightings: 7\n"), env(nil))
+	if err != nil || c.BlockMinSightings != 7 {
+		t.Fatalf("min sightings = %d %v", c.BlockMinSightings, err)
+	}
+	if _, err := Load(writeConfig(t, validYAML(t)+"\nenforcement:\n  min_sightings: 1001\n"), env(nil)); err == nil {
+		t.Fatal("1001 accepted")
+	}
+	if _, err := Load(writeConfig(t, validYAML(t)+"\nenforcement:\n  mode: enforce\n"), env(nil)); err == nil {
+		t.Fatal("unknown key accepted")
+	}
+}
+
+func TestAdminUsers(t *testing.T) {
+	c, err := Load(writeConfig(t, validYAML(t)), env(map[string]string{"FOCUS_ADMIN_USERS": "owner, second"}))
+	if err != nil || len(c.AdminUsers) != 2 || c.AdminUsers[0] != "owner" || c.AdminUsers[1] != "second" {
+		t.Fatalf("admins = %v %v", c.AdminUsers, err)
+	}
+	if c, err := Load(writeConfig(t, validYAML(t)), env(nil)); err != nil || len(c.AdminUsers) != 0 {
+		t.Fatalf("default admins = %v %v", c.AdminUsers, err)
 	}
 }

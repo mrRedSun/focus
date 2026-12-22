@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { todayApi } from "./api";
 
 export const todayKeys = {
@@ -13,5 +13,14 @@ export function useToday(person: number | null) {
     queryFn: ({ signal }) => todayApi.get(person ?? 0, signal),
     enabled: person !== null,
     refetchInterval: 60_000,
+  });
+}
+
+/** "Unblock for today": lifts the block until it would end (the next reset). */
+export function useUnblock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: todayApi.unblock,
+    onSuccess: () => qc.invalidateQueries({ queryKey: todayKeys.all }),
   });
 }

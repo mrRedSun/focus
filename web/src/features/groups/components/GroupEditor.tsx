@@ -12,6 +12,7 @@ import { emptyGroup, groupSchema, toForm, toInput, type GroupForm } from "../sch
 import type { Group } from "../types";
 import { DetectionFields } from "./DetectionFields";
 import { DomainsFields } from "./DomainsFields";
+import { EnforcementFields } from "./EnforcementFields";
 import { QuotaFields } from "./QuotaFields";
 
 interface Props {
@@ -19,7 +20,7 @@ interface Props {
   onSaved: (g: Group) => void;
 }
 
-const serverFields = ["name", "quota.limit_min", "quota.reset_at", "quota.window_min", "quota.block_min",
+const serverFields = ["name", "mode", "quota.limit_min", "quota.reset_at", "quota.window_min", "quota.block_min",
   "detection.active_bytes_per_min", "detection.audio_max_bytes_per_min", "detection.exempt_marker_window_min",
   "detection.foreground_window_min", "detection.gap_bridge_min"] as const;
 
@@ -58,6 +59,8 @@ export function GroupEditor({ group, onSaved }: Props) {
           <DomainsFields form={form} />
           <Separator />
           <QuotaFields form={form} />
+          <Separator />
+          <EnforcementFields form={form} />
           <Separator />
           <DetectionFields form={form} />
           <div className="flex items-center gap-3">

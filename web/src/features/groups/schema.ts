@@ -31,6 +31,7 @@ export const groupSchema = z
       window_min: z.number({ error: "Enter a number" }).int(),
       block_min: z.number({ error: "Enter a number" }).int(),
     }),
+    mode: z.enum(["shadow", "enforce"]),
   })
   .superRefine((g, ctx) => {
     const { detection: d, quota: q } = g;
@@ -71,10 +72,11 @@ export const emptyGroup: GroupForm = {
     gap_bridge_min: 2,
   },
   quota: { model: "daily", limit_min: 30, reset_at: "04:00", window_min: 60, block_min: 30 },
+  mode: "shadow",
 };
 
 export function toForm(g: Group): GroupForm {
-  return { name: g.name, domains: g.domains, detection: g.detection, quota: g.quota };
+  return { name: g.name, domains: g.domains, detection: g.detection, quota: g.quota, mode: g.mode };
 }
 
 /** Drops the fields of the model that is not selected. */

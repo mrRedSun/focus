@@ -43,6 +43,17 @@ const status: CollectorStatus = {
     },
     { group_id: 2, name: "YouTube", causes: [] },
   ],
+  enforcement: {
+    state: "",
+    last_attempt_at: null,
+    last_success_at: null,
+    last_error: "",
+    lan_elements: 0,
+    wg_elements: 0,
+    active_blocks: 0,
+    dropped_elements: 0,
+    min_sightings: 3,
+  },
 };
 
 const me = { user: "alex", client_ip: "10.0.0.2", timezone: "UTC", pending: false, outside: false, resolved: false, device: null };
@@ -57,6 +68,27 @@ describe("CollectorPage", () => {
     expect(screen.getByText("40 exclusive · 7 ambiguous")).toBeInTheDocument();
     expect(screen.getByText("300 exclusive · 12 ambiguous")).toBeInTheDocument();
     expect(screen.getByText("2.5 MB")).toBeInTheDocument();
+  });
+
+  it("shows that blocking is unused until a group is enforced", async () => {
+    mockApi({ "GET /api/collector": status, "GET /api/me": me });
+    renderWithProviders(<CollectorPage />);
+    expect(await screen.findByText("Blocking")).toBeInTheDocument();
+    expect(screen.getByText("Not used")).toBeInTheDocument();
+  });
+
+  it("shows a failed apply with its error", async () => {
+    mockApi({
+      "GET /api/collector": {
+        ...status,
+        enforcement: { ...status.enforcement, state: "failed", last_error: "agent exited with status 4: nft failed", lan_elements: 4, active_blocks: 1 },
+      },
+      "GET /api/me": me,
+    });
+    renderWithProviders(<CollectorPage />);
+    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText(/nft failed/)).toBeInTheDocument();
+    expect(screen.getByText("4 by MAC · 0 by tunnel address")).toBeInTheDocument();
   });
 
   it("shows what makes each group's addresses ambiguous", async () => {

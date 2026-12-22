@@ -6,7 +6,7 @@ import { PageHeader } from "@/app/PageHeader";
 import { QueryState } from "@/app/QueryState";
 import { useTimezone } from "@/features/me/queries";
 import { formatBytes, formatDateTime } from "@/lib/format";
-import type { CollisionGroup, SharedTable } from "./api";
+import type { CollisionGroup, RouterApply, SharedTable } from "./api";
 import { useCollectorStatus } from "./queries";
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
@@ -48,6 +48,43 @@ function SharedListCard({ shared }: { shared: SharedTable }) {
             value={String(shared.dropped)}
             hint="Sightings not kept because the list was full; raise attribution.shared_max_entries"
           />
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+const applyLabels: Record<RouterApply["state"], string> = {
+  "": "Not used",
+  ok: "Applied",
+  failed: "Failed",
+  unavailable: "Agent too old",
+};
+
+function EnforcementCard({ e, when }: { e: RouterApply; when: (iso: string | null) => string }) {
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle>Blocking</CardTitle>
+        <Badge variant={e.state === "failed" || e.state === "unavailable" ? "destructive" : "secondary"}>{applyLabels[e.state]}</Badge>
+      </CardHeader>
+      <CardContent>
+        {e.last_error && <p className="mb-2 text-sm break-words text-destructive">{e.last_error}</p>}
+        <dl>
+          <Stat label="Active blocks" value={String(e.active_blocks)} />
+          <Stat
+            label="Router elements"
+            value={`${String(e.lan_elements)} by MAC · ${String(e.wg_elements)} by tunnel address`}
+            hint="(device, address) pairs the router held after the last successful apply"
+          />
+          <Stat label="Last apply" value={when(e.last_attempt_at)} />
+          <Stat label="Last success" value={when(e.last_success_at)} />
+          <Stat
+            label="Minimum sightings"
+            value={String(e.min_sightings)}
+            hint="Strong-name answers an address needs in the shared list, with nothing else, before it may be blocked (enforcement.min_sightings)"
+          />
+          {e.dropped_elements > 0 && <Stat label="Left out (router limit)" value={String(e.dropped_elements)} />}
         </dl>
       </CardContent>
     </Card>
@@ -201,6 +238,7 @@ export function CollectorPage() {
                 </dl>
               </CardContent>
             </Card>
+            <EnforcementCard e={s.enforcement} when={when} />
             <SharedListCard shared={s.shared} />
             <CollisionsCard groups={s.collisions} shared={s.shared} when={when} />
           </div>

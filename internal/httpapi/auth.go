@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -17,6 +18,8 @@ type Identity struct {
 	// (X-Real-Ip, else X-Forwarded-For); invalid when the proxy did not send
 	// one.
 	ClientIP netip.Addr
+	// Admin may change settings, devices and blocks (see Options.AdminUsers).
+	Admin bool
 }
 
 type identityKey struct{}
@@ -31,7 +34,7 @@ const maxUserLen = 128
 // requireProxy admits a request only when the TCP peer is a trusted proxy
 // and it names a user in Remote-User. Everything else gets 401: the
 // dashboard is only reachable through the forward-auth proxy.
-func requireProxy(trusted []netip.Prefix, next http.Handler) http.Handler {
+func requireProxy(trusted []netip.Prefix, admins []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || !netdata.InNets(trusted, peer.Addr().Unmap()) {
@@ -43,9 +46,20 @@ func requireProxy(trusted []netip.Prefix, next http.Handler) http.Handler {
 			writeError(w, r, errUnauthenticated)
 			return
 		}
-		id := Identity{User: user, ClientIP: clientIP(r.Header, trusted)}
+		id := Identity{User: user, ClientIP: clientIP(r.Header, trusted), Admin: len(admins) == 0 || slices.Contains(admins, user)}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
 	})
+}
+
+// adminOnly refuses a request from a user who is not an admin.
+func adminOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !identityFrom(r.Context()).Admin {
+			writeError(w, r, errNotAdmin)
+			return
+		}
+		next(w, r)
+	}
 }
 
 func validUser(u string) bool {

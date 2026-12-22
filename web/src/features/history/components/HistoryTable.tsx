@@ -36,7 +36,7 @@ export function HistoryTable({ groupId, days }: Props) {
           >
             Shared
           </TableHead>
-          <TableHead className="text-right" title="Would-be blocks started this day">
+          <TableHead className="text-right" title="Blocks started this day: confirmed by the router / computed by the quota (would-be)">
             Blocks
           </TableHead>
         </TableRow>
@@ -60,7 +60,13 @@ export function HistoryTable({ groupId, days }: Props) {
               <TableCell className="hidden text-right tabular-nums sm:table-cell">
                 {formatShare(g?.shared_bytes ?? 0, g?.bytes ?? 0)} · {g?.shared_active_min ?? 0} min
               </TableCell>
-              <TableCell className="text-right tabular-nums">{g?.would_be_blocks ?? 0}</TableCell>
+              <TableCell className="text-right tabular-nums">
+                <span title="Blocks the router confirmed">{g?.enforced_blocks ?? 0}</span>
+                <span className="text-muted-foreground" title="Would-be blocks the quota computed">
+                  {" "}
+                  / {g?.would_be_blocks ?? 0}
+                </span>
+              </TableCell>
             </TableRow>
           );
         })}

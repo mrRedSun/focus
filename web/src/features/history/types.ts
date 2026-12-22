@@ -13,6 +13,8 @@ export interface HistoryGroup {
   /** Active device-minutes with bytes from the shared address list. */
   shared_active_min: number;
   would_be_blocks: number;
+  /** Blocks the router confirmed that started this day. */
+  enforced_blocks: number;
 }
 
 export interface HistoryDay {

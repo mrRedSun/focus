@@ -1,6 +1,8 @@
-// Package sshlink implements router.Link over one long-lived SSH connection.
-// Each snapshot opens a new session (channel) on the same connection, so
-// there is no handshake per poll.
+// Package sshlink implements router.Link and router.Enforcer over one
+// long-lived SSH connection. Each call opens a new session (channel) on the
+// same connection, so there is no handshake per poll. The server uses one
+// Link for snapshots and another for applies, so a slow or failing apply
+// never delays or drops the snapshot connection.
 package sshlink
 
 import (
@@ -12,6 +14,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +25,13 @@ import (
 
 // MaxOutput bounds a snapshot: 8 MiB of query log plus the other sections.
 const MaxOutput = 24 << 20
+
+// maxApplyOutput bounds the agent's apply confirmation.
+const maxApplyOutput = 4096
+
+// usageStatus is the agent's exit status for an unknown command, which is
+// how an agent from before enforcement answers "apply".
+const usageStatus = 2
 
 // Backoff limits for reconnecting.
 const (
@@ -72,30 +82,63 @@ func New(cfg Config) *Link { return &Link{cfg: cfg, now: time.Now} }
 
 // Snapshot runs "snapshot <inode> <offset>" and parses the frame.
 func (l *Link) Snapshot(ctx context.Context, cursor router.Cursor) (router.Snapshot, error) {
+	cmd := "snapshot " + strconv.FormatUint(cursor.Inode, 10) + " " + strconv.FormatInt(cursor.Offset, 10)
+	out, err := l.call(ctx, cmd, nil, MaxOutput)
+	if err != nil {
+		return router.Snapshot{}, err
+	}
+	return router.ParseFrame(out)
+}
+
+// Apply sends the complete desired block state to "apply". An agent that
+// does not know the command yields router.ErrUnsupported.
+func (l *Link) Apply(ctx context.Context, elements []router.Element) (router.ApplyResult, error) {
+	in, err := router.EncodeApply(elements)
+	if err != nil {
+		return router.ApplyResult{}, err
+	}
+	out, err := l.call(ctx, "apply", in, maxApplyOutput)
+	var exit *exitError
+	if errors.As(err, &exit) && exit.status == usageStatus {
+		return router.ApplyResult{}, router.ErrUnsupported
+	}
+	if err != nil {
+		return router.ApplyResult{}, err
+	}
+	return router.ParseApplyOutput(out)
+}
+
+// call runs cmd with stdin on the kept connection, reconnecting once when
+// the connection went stale (for example the router rebooted).
+func (l *Link) call(ctx context.Context, cmd string, stdin []byte, limit int) ([]byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, l.cfg.Timeout)
 	defer cancel()
 
-	cmd := "snapshot " + strconv.FormatUint(cursor.Inode, 10) + " " + strconv.FormatInt(cursor.Offset, 10)
 	reused := l.client != nil
 	client, err := l.connect(ctx)
 	if err != nil {
-		return router.Snapshot{}, err
+		return nil, err
 	}
-	out, err := l.run(ctx, client, cmd)
+	out, err := l.run(ctx, client, cmd, stdin, limit)
 	if errors.Is(err, errSession) && reused && ctx.Err() == nil {
-		// The kept connection went stale (for example the router
-		// rebooted); reconnect once right away.
 		if client, err = l.connect(ctx); err != nil {
-			return router.Snapshot{}, err
+			return nil, err
 		}
-		out, err = l.run(ctx, client, cmd)
+		out, err = l.run(ctx, client, cmd, stdin, limit)
 	}
-	if err != nil {
-		return router.Snapshot{}, err
-	}
-	return router.ParseFrame(out)
+	return out, err
+}
+
+// exitError is a command that ran and exited non-zero.
+type exitError struct {
+	status int
+	stderr string
+}
+
+func (e *exitError) Error() string {
+	return fmt.Sprintf("agent exited with status %d: %s", e.status, e.stderr)
 }
 
 // errSession marks a failure to open a session on the connection.
@@ -150,10 +193,10 @@ func (l *Link) dial(ctx context.Context) (*ssh.Client, error) {
 	return ssh.NewClient(cc, chans, reqs), nil
 }
 
-// run executes cmd in a new session. A failure to open the session or a
-// timeout drops the connection so the next call reconnects; a command that
-// exits non-zero keeps it.
-func (l *Link) run(ctx context.Context, client *ssh.Client, cmd string) ([]byte, error) {
+// run executes cmd in a new session, feeding stdin when it is not nil. A
+// failure to open the session or a timeout drops the connection so the next
+// call reconnects; a command that exits non-zero keeps it.
+func (l *Link) run(ctx context.Context, client *ssh.Client, cmd string, stdin []byte, limit int) ([]byte, error) {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -173,6 +216,9 @@ func (l *Link) run(ctx context.Context, client *ssh.Client, cmd string) ([]byte,
 	var stderr limitedBuffer
 	stderr.limit = 4096
 	sess.Stderr = &stderr
+	if stdin != nil {
+		sess.Stdin = bytes.NewReader(stdin)
+	}
 	stdout, err := sess.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -181,27 +227,32 @@ func (l *Link) run(ctx context.Context, client *ssh.Client, cmd string) ([]byte,
 		_ = l.drop()
 		return nil, fmt.Errorf("start agent: %w", l.ctxErr(ctx, err))
 	}
-	out, readErr := io.ReadAll(io.LimitReader(stdout, MaxOutput+1))
+	out, readErr := io.ReadAll(io.LimitReader(stdout, int64(limit)+1))
 	waitErr := sess.Wait()
 	switch {
 	case ctx.Err() != nil:
 		_ = l.drop()
-		return nil, fmt.Errorf("snapshot: %w", ctx.Err())
+		return nil, fmt.Errorf("%s: %w", cmdName(cmd), ctx.Err())
 	case readErr != nil:
 		_ = l.drop()
-		return nil, fmt.Errorf("read snapshot: %w", readErr)
-	case len(out) > MaxOutput:
-		return nil, fmt.Errorf("snapshot larger than %d bytes", MaxOutput)
+		return nil, fmt.Errorf("read %s output: %w", cmdName(cmd), readErr)
+	case len(out) > limit:
+		return nil, fmt.Errorf("%s: output larger than %d bytes", cmdName(cmd), limit)
 	}
 	var exit *ssh.ExitError
 	if errors.As(waitErr, &exit) {
-		return nil, fmt.Errorf("agent exited with status %d: %s", exit.ExitStatus(), bytes.TrimSpace(stderr.Bytes()))
+		return nil, &exitError{status: exit.ExitStatus(), stderr: string(bytes.TrimSpace(stderr.Bytes()))}
 	}
 	if waitErr != nil {
 		_ = l.drop()
 		return nil, fmt.Errorf("agent session: %w", waitErr)
 	}
 	return out, nil
+}
+
+func cmdName(cmd string) string {
+	name, _, _ := strings.Cut(cmd, " ")
+	return name
 }
 
 func (l *Link) ctxErr(ctx context.Context, err error) error {
@@ -233,4 +284,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-var _ router.Link = (*Link)(nil)
+var (
+	_ router.Link     = (*Link)(nil)
+	_ router.Enforcer = (*Link)(nil)
+)

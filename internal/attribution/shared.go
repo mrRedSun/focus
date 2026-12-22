@@ -69,20 +69,26 @@ func (e *sharedEntry) fold(kind domain.CollisionKind, at time.Time) {
 	}
 }
 
-// sight records a strong sighting for g at at (truncated to the second).
-func (e *sharedEntry) sight(g domain.GroupID, at time.Time) {
+// sight records a strong (strong is true) or co-hosted sighting for g at
+// at (truncated to the second). Strong sightings are also counted apart.
+func (e *sharedEntry) sight(g domain.GroupID, at time.Time, strong bool) {
 	if e.groups == nil {
 		e.groups = map[domain.GroupID]*domain.SharedSighting{}
 	}
 	s, ok := e.groups[g]
 	switch {
 	case !ok:
-		e.groups[g] = &domain.SharedSighting{Group: g, FirstSeen: at, LastSeen: at, Sightings: 1}
+		s = &domain.SharedSighting{Group: g, FirstSeen: at, LastSeen: at, Sightings: 1}
+		e.groups[g] = s
 	case at.After(s.LastSeen):
 		s.LastSeen = at
 		s.Sightings++
 	case at.Before(s.FirstSeen):
 		s.FirstSeen = at
+	}
+	if strong && at.After(s.StrongLastSeen) {
+		s.StrongLastSeen = at
+		s.StrongSightings++
 	}
 }
 
@@ -163,7 +169,7 @@ func (t *SharedTable) Observe(at time.Time, match *catalogue.Match, cause string
 			t.entries[a.IP] = e
 		}
 		if match != nil && match.Class.Sighting() {
-			e.sight(match.Group, at)
+			e.sight(match.Group, at, match.Class == domain.ClassStrong)
 		} else {
 			e.addCause(cause, causeOf(match), at)
 		}
@@ -194,6 +200,48 @@ func (t *SharedTable) Lookup(addr netip.Addr, at time.Time) Result {
 		return Result{Status: Ambiguous, Groups: groups, Source: SourceShared}
 	}
 	return Result{Status: Strong, Groups: groups, Source: SourceShared}
+}
+
+// Blockable lists, per group, the addresses that may be blocked for it at
+// at: within Retention, the address answered only that group (no other
+// group, no name outside the catalogue, no shared-class name), with at
+// least minStrong strong-class sightings (co-hosted ones do not count, so
+// an address known only through a co-hosted name is never listed) and at
+// least MinSightings sightings in total. Each group's list holds at most
+// limit addresses, most strong sightings first, then by address.
+func (t *SharedTable) Blockable(at time.Time, minStrong, limit int) map[domain.GroupID][]netip.Addr {
+	cutoff := at.Add(-t.settings.Retention)
+	type cand struct {
+		addr   netip.Addr
+		strong int
+	}
+	per := map[domain.GroupID][]cand{}
+	for addr, e := range t.entries {
+		r := t.Lookup(addr, at)
+		if r.Status != Strong {
+			continue
+		}
+		s := e.groups[r.Groups[0]]
+		if s.StrongSightings < max(minStrong, 1) || !s.StrongLastSeen.After(cutoff) {
+			continue
+		}
+		per[s.Group] = append(per[s.Group], cand{addr, s.StrongSightings})
+	}
+	out := make(map[domain.GroupID][]netip.Addr, len(per))
+	for g, cs := range per {
+		slices.SortFunc(cs, func(a, b cand) int {
+			if a.strong != b.strong {
+				return b.strong - a.strong
+			}
+			return a.addr.Compare(b.addr)
+		})
+		addrs := make([]netip.Addr, 0, min(len(cs), limit))
+		for _, c := range cs[:min(len(cs), limit)] {
+			addrs = append(addrs, c.addr)
+		}
+		out[g] = addrs
+	}
+	return out
 }
 
 // Prune drops sightings older than Retention before at, and addresses left
@@ -253,7 +301,9 @@ func (t *SharedTable) Heal(cat *catalogue.Catalogue) int {
 	h := newHealer(cat)
 	n := 0
 	for addr, e := range t.entries {
-		healed := h.heal(&e.causes, func(m *catalogue.Match, at time.Time) { e.sight(m.Group, at) })
+		healed := h.heal(&e.causes, func(m *catalogue.Match, at time.Time) {
+			e.sight(m.Group, at, m.Class == domain.ClassStrong)
+		})
 		if healed > 0 {
 			n += healed
 			t.dirty[addr] = true

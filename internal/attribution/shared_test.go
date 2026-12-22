@@ -176,7 +176,8 @@ func TestSharedPruneAndChanges(t *testing.T) {
 	}
 	f := c.Upserts[0]
 	if f.Addr != fastly || !f.OtherSeen.Equal(t0.Add(10*day)) || len(f.Groups) != 1 ||
-		f.Groups[0] != (domain.SharedSighting{Group: 1, FirstSeen: t0, LastSeen: t0.Add(time.Minute), Sightings: 2}) {
+		f.Groups[0] != (domain.SharedSighting{Group: 1, FirstSeen: t0, LastSeen: t0.Add(time.Minute), Sightings: 2,
+			StrongSightings: 2, StrongLastSeen: t0.Add(time.Minute)}) {
 		t.Fatalf("fastly row = %+v", f)
 	}
 	// Changes repeat until saved, so a failed write is retried.

@@ -2,26 +2,55 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { deviceName } from "@/features/devices/types";
 import { formatBytes, formatMinutes, formatTime } from "@/lib/format";
+import type { Person } from "@/features/people/api";
 import type { GroupToday } from "../types";
+import { EnforcementPanel } from "./EnforcementPanel";
 import { QuotaSummary } from "./QuotaSummary";
 import { Timeline } from "./Timeline";
+import { UnblockDialog } from "./UnblockDialog";
 
 interface Props {
   group: GroupToday;
+  person: Person;
   dayStart: string;
   dayEnd: string;
   timeZone: string;
+  /** Admins may lift a block ("Unblock for today"). */
+  canUnblock?: boolean;
 }
 
-export function GroupTodayCard({ group, dayStart, dayEnd, timeZone }: Props) {
+export function GroupTodayCard({ group, person, dayStart, dayEnd, timeZone, canUnblock = false }: Props) {
+  const e = group.enforcement;
   return (
     <Card>
       <CardHeader>
         <CardTitle>{group.name}</CardTitle>
-        <CardDescription>{formatMinutes(group.charged_min)} charged today</CardDescription>
+        <CardDescription>
+          {formatMinutes(group.charged_min)} charged today
+          {group.mode === "shadow" && " · shadow mode"}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
-        <QuotaSummary quota={group.quota} timeZone={timeZone} />
+        <QuotaSummary quota={group.quota} mode={group.mode} timeZone={timeZone} />
+        {e && (
+          <EnforcementPanel
+            enforcement={e}
+            timeZone={timeZone}
+            actions={
+              canUnblock &&
+              e.status !== "excepted" && (
+                <UnblockDialog
+                  personId={person.id}
+                  personName={person.name}
+                  groupId={group.group_id}
+                  groupName={group.name}
+                  until={e.until}
+                  timeZone={timeZone}
+                />
+              )
+            }
+          />
+        )}
         <Timeline
           dayStart={dayStart}
           dayEnd={dayEnd}
@@ -34,7 +63,8 @@ export function GroupTodayCard({ group, dayStart, dayEnd, timeZone }: Props) {
           <ul className="space-y-1 text-sm">
             {group.would_be_blocks.map((b) => (
               <li key={b.start} className="text-muted-foreground">
-                Would have blocked {formatTime(b.start, timeZone)}–{formatTime(b.end, timeZone)}
+                {group.mode === "shadow" ? "Would have blocked" : "Quota used"} {formatTime(b.start, timeZone)}–
+                {formatTime(b.end, timeZone)}
               </li>
             ))}
           </ul>

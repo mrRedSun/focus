@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/enforce"
 	"github.com/mrRedSun/focus/internal/ledger"
 	"github.com/mrRedSun/focus/internal/store"
 )
@@ -20,6 +21,12 @@ type DashboardStore interface {
 	ChargedMinutes(ctx context.Context, r domain.MinuteRange) ([]domain.ChargedMinute, error)
 	ChargedCounts(ctx context.Context, r domain.MinuteRange) ([]store.ChargedCount, error)
 	Blocks(ctx context.Context, r domain.MinuteRange) ([]domain.WouldBeBlock, error)
+	EnforcedBlocks(ctx context.Context, r domain.MinuteRange) ([]domain.EnforcedBlock, error)
+}
+
+// EnforcementViews gives the router's block state (the enforcement runner).
+type EnforcementViews interface {
+	View() enforce.View
 }
 
 // QuotaStates evaluates quotas (the ledger).
@@ -31,15 +38,22 @@ type QuotaStates interface {
 // days (midnight to midnight), the same as Screen Time, so totals can be
 // compared during calibration.
 type Dashboard struct {
-	store  DashboardStore
-	quotas QuotaStates
-	loc    *time.Location
-	now    func() time.Time
+	store       DashboardStore
+	quotas      QuotaStates
+	enforcement EnforcementViews
+	loc         *time.Location
+	now         func() time.Time
 }
 
 // NewDashboard returns the dashboard service.
 func NewDashboard(s DashboardStore, q QuotaStates, loc *time.Location, now func() time.Time) *Dashboard {
 	return &Dashboard{store: s, quotas: q, loc: loc, now: now}
+}
+
+// WithEnforcement adds the router's block state to Today.
+func (d *Dashboard) WithEnforcement(v EnforcementViews) *Dashboard {
+	d.enforcement = v
+	return d
 }
 
 // Day is one local calendar day.
@@ -110,6 +124,8 @@ type HistoryGroup struct {
 	SharedBytes     int64
 	SharedActiveMin int
 	WouldBeBlocks   int
+	// EnforcedBlocks are blocks the router confirmed that started that day.
+	EnforcedBlocks int
 }
 
 // HistoryDay is one day of history.
@@ -165,6 +181,10 @@ func (d *Dashboard) historyDay(ctx context.Context, day Day, person domain.Perso
 	if err != nil {
 		return HistoryDay{}, err
 	}
+	enforced, err := d.store.EnforcedBlocks(ctx, day.Range)
+	if err != nil {
+		return HistoryDay{}, err
+	}
 	row := HistoryDay{Date: day.Date}
 	for _, g := range groups {
 		h := HistoryGroup{Group: g.ID}
@@ -187,6 +207,11 @@ func (d *Dashboard) historyDay(ctx context.Context, day Day, person domain.Perso
 		for _, b := range blocks {
 			if b.Group == g.ID && b.Person == person && day.Range.Contains(b.Start) {
 				h.WouldBeBlocks++
+			}
+		}
+		for _, b := range enforced {
+			if b.Group == g.ID && b.Person == person && day.Range.Contains(b.Start) {
+				h.EnforcedBlocks++
 			}
 		}
 		row.Groups = append(row.Groups, h)

@@ -12,7 +12,8 @@ import (
 // SharedAddresses returns the stored shared address table, by address.
 func (s *Store) SharedAddresses(ctx context.Context) ([]domain.SharedAddress, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.addr, a.other_seen, a.shared_seen, g.group_id, g.first_seen, g.last_seen, g.sightings
+		SELECT a.addr, a.other_seen, a.shared_seen, g.group_id, g.first_seen, g.last_seen, g.sightings,
+			g.strong_sightings, g.strong_last_seen
 		FROM shared_addresses a LEFT JOIN shared_address_groups g ON g.addr = a.addr
 		ORDER BY a.addr, g.group_id`)
 	if err != nil {
@@ -23,8 +24,8 @@ func (s *Store) SharedAddresses(ctx context.Context) ([]domain.SharedAddress, er
 	for rows.Next() {
 		var addr string
 		var other, shared int64
-		var group, first, last, n sql.NullInt64
-		if err := rows.Scan(&addr, &other, &shared, &group, &first, &last, &n); err != nil {
+		var group, first, last, n, strong, strongLast sql.NullInt64
+		if err := rows.Scan(&addr, &other, &shared, &group, &first, &last, &n, &strong, &strongLast); err != nil {
 			return nil, err
 		}
 		ip, err := netip.ParseAddr(addr)
@@ -39,6 +40,7 @@ func (s *Store) SharedAddresses(ctx context.Context) ([]domain.SharedAddress, er
 			a.Groups = append(a.Groups, domain.SharedSighting{
 				Group: domain.GroupID(group.Int64), FirstSeen: unixOrZero(first.Int64),
 				LastSeen: unixOrZero(last.Int64), Sightings: int(n.Int64),
+				StrongSightings: int(strong.Int64), StrongLastSeen: unixOrZero(strongLast.Int64),
 			})
 		}
 	}
@@ -99,7 +101,8 @@ func writeShared(ctx context.Context, tx *sql.Tx, c domain.SharedChanges) error 
 	}
 	defer clearGroups.Close()
 	group, err := tx.PrepareContext(ctx, `
-		INSERT INTO shared_address_groups (addr, group_id, first_seen, last_seen, sightings) VALUES (?, ?, ?, ?, ?)`)
+		INSERT INTO shared_address_groups (addr, group_id, first_seen, last_seen, sightings, strong_sightings, strong_last_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -129,7 +132,8 @@ func writeShared(ctx context.Context, tx *sql.Tx, c domain.SharedChanges) error 
 			return err
 		}
 		for _, g := range a.Groups {
-			if _, err := group.ExecContext(ctx, addr, g.Group, unixOf(g.FirstSeen), unixOf(g.LastSeen), g.Sightings); err != nil {
+			if _, err := group.ExecContext(ctx, addr, g.Group, unixOf(g.FirstSeen), unixOf(g.LastSeen), g.Sightings,
+				g.StrongSightings, unixOf(g.StrongLastSeen)); err != nil {
 				return err
 			}
 		}

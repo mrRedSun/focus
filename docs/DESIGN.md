@@ -7,7 +7,8 @@ It runs on a small server on the LAN; the home router (OpenWrt) only reports
 data and applies blocks.
 
 Status: design approved by the owner on 2026-12-21. Phase 1 (shadow mode)
-is being built.
+shipped; phase 3 (enforcement) is being built. Every group stays in shadow
+mode until the owner switches it to enforce.
 
 ## Owner decisions
 
@@ -26,7 +27,9 @@ is being built.
   and a few laptops.
 - **Near-zero impact on the router.** No packet inspection, no NFQUEUE, no
   per-packet userspace work, no new daemons on the router, no change to the
-  DNS path. All computation happens on the server.
+  DNS path. All computation happens on the server. (Enforcement adds at most
+  one kernel set lookup per forwarded client packet while a block is
+  active; see Enforcement.)
 
 ## Facts about the router this design relies on
 
@@ -54,7 +57,8 @@ is being built.
  │ focus-agent (ash script, │  persistent │ collector ─► attribution ─►       │
  │  forced-command key)     │◄──connection│   activity ─► accounting ─►       │
  │  snapshot  (read-only)   │   per 60 s  │   policy/enforcement planner      │
- │  apply     (phase 2)     │             │ SQLite · HTTP API · web dashboard │
+ │  apply     (nft only)    │  + one for  │ SQLite · HTTP API · web dashboard │
+ │                          │   applies   │                                   │
  │ AdGuard Home, nftables   │             │ notifier client (warnings)        │
  └──────────────────────────┘             └──────────────────────────────────┘
 ```
@@ -80,12 +84,11 @@ encoding):
   inode differs from the one passed in, it starts from offset 0 of the new
   file and first sends the unread tail of `querylog.json.1`.
 
-`focus-agent apply` (phase 2) reads the full desired block state on stdin
-(see Enforcement). The agent is idempotent. It keeps the state in
-`/tmp/focus/` (tmpfs) and the AdGuard rule file in
-`/opt/adguardhome/userfilters/focus.txt` (AdGuard Home 1.0.1 only loads
-local filter files matching `safe_fs_patterns`); the agent's boot hook
-empties that file, so a router reboot clears every block (fails open).
+`focus-agent apply` reads the full desired block state on stdin and applies
+it in one nft transaction (see Enforcement). It is idempotent and keeps no
+state but a lock and a work directory in `/tmp/focus/` (tmpfs). The nft
+table lives only in the kernel, so a router reboot clears every block
+(fails open).
 
 Cost estimate per poll: reading ~2.5k conntrack lines, a few hundred KB of
 query log at most, one `grep`. Expected well under 0.1 % of one core.
@@ -245,32 +248,171 @@ Per group (with an optional per-person override later):
 - Warnings through the server notifier at configurable thresholds (default
   5 min left and when a block starts).
 
-## Enforcement (phase 2)
+## Enforcement
 
-The server computes the full desired state every poll and sends it to
-`focus-agent apply` only when it changed. State is a list of
-`(client IP, group, expires_epoch, domains[], strong addresses[])`.
+Phase 3, decided 2026-12-22 (the owner's brief; it replaces the phase 2
+sketch, which used an AdGuard filter file, conntrack deletion and a router
+cron job).
 
-The agent:
+### What is blocked
 
-1. Writes a DNS rule file for AdGuard (`||domain^$client=IP` per entry),
-   which AdGuard loads as a local-file filter list, and asks AdGuard to
-   refresh it (local API call; the credential lives in a root-only file on
-   the router).
-2. Updates an nft set in its own table `inet focus`:
-   `client . address` elements with `timeout` = time left. One rule in a
-   forward hook rejects **new** connections matching the set (TCP reset,
-   ICMP for UDP/QUIC). With no blocks active the set is empty.
-3. Deletes existing conntrack entries for newly blocked `client . address`
-   pairs, so an app that is already open stops at once (needs the upstream
-   `conntrack` package).
-4. A router cron entry every minute prunes expired DNS rules locally, so
-   blocks end on time even if the server is down. A reboot clears all
-   blocks.
+- Only groups in mode `enforce` (per group on the Groups page, default
+  `shadow`; migration 0007 puts every existing group in shadow, so deploying
+  changes nothing until the owner switches a group). Shadow groups keep
+  showing would-be blocks.
+- Only the person's assigned, not ignored devices, from the moment the
+  quota is used until the quota's own block end (the next daily reset, or
+  the end of the rolling block).
+- Only exact IPv4 addresses: never a CDN or a range. An address is
+  **blockable** for group G when, within `attribution.shared_retention`, the
+  shared address table attributes it to G alone (no other group, no name
+  outside the catalogue, no shared-class name; the same rule as the
+  fallback's "exclusive") and it has at least `enforcement.min_sightings`
+  (default 3) **strong** sightings. Co-hosted sightings (`gvt1.com`) do not
+  count, so an address known only through a co-hosted name is never
+  blocked. At most 256 addresses per group, most strong sightings first.
+- The shared table learns from every client's answers, including the
+  blocked device's own, so it already holds the device's own strong
+  answers; using them as a second source would only bypass the minimum
+  sightings (Reddit's two Cloudflare addresses seen once must stay
+  unblocked).
+- No DNS blocking. A device whose DNS focus cannot see (a VPN) is reached
+  only by addresses, and an AdGuard refresh reloads every filter list, which
+  the 3-minute exceptions of phase 3 would trigger again and again.
 
-Only strong addresses go into the nft set (shared Google front-end
-addresses are never blocked by address); shared names are blocked by DNS
-only.
+### Router side
+
+`focus-agent apply` (stdin, strict grammar):
+
+```
+focus-apply 1
+lan <mac> <destination> <seconds>
+wg <tunnel address> <destination> <seconds>
+end
+```
+
+- MACs lower-case unicast; tunnel addresses private (RFC 1918 or
+  100.64/10); destinations dotted quads that are public unicast and not one
+  of the router's own addresses (`ip -4 -o addr`); seconds 1 to 900; at most
+  4096 elements and 256 KiB; no duplicates; single spaces; nothing after
+  `end` (a truncated input has no `end`). Any invalid line rejects the whole
+  input and nothing changes (exit 3). Every field is matched against a fixed
+  pattern in awk before it is printed into the nft script; nothing from
+  stdin reaches a shell. Exit 4: nft or `ip` failed; exit 5: another apply
+  holds the lock (a symlink to the holder's PID; a dead holder's lock is
+  taken over). Output: `@@focus-apply 1` and `applied <lan> <wg>`.
+- The agent writes one nft script and runs `nft -f` once, so the change is
+  one transaction:
+
+  ```
+  table inet focus
+  delete table inet focus
+  table inet focus {
+  	set lan {
+  		type ether_addr . ipv4_addr
+  		flags timeout
+  		elements = { 02:00:00:00:00:01 . 203.0.113.10 timeout 180s, … }
+  	}
+  	set wg { type ipv4_addr . ipv4_addr; flags timeout; elements = { … } }
+  	chain deny {
+  		meta l4proto tcp reject with tcp reset
+  		reject with icmp admin-prohibited
+  	}
+  	chain forward {
+  		type filter hook forward priority filter - 1; policy accept;
+  		ct direction original ether saddr . ip daddr @lan jump deny
+  		ct direction original meta iiftype != ether ip saddr . ip daddr @wg jump deny
+  	}
+  }
+  ```
+
+  With no elements the script is only the first two lines: the table is
+  deleted. A set or rule without elements is left out.
+- **Own table, base chain just before fw4.** fw4's forward chain has
+  priority `filter` with policy drop. A reject in another base chain is
+  final, so fw4's accepts cannot undo it, and running first keeps it
+  independent of fw4's rules. Matching every packet (not only new
+  connections) cuts open connections at their next packet: TCP gets a
+  reset, everything else (UDP/QUIC) an ICMP error, so apps fail fast. No
+  conntrack tool is needed. Verified in network namespaces
+  (`router/test/netns.sh`: a connection opened before the block is reset,
+  new TCP gets a reset, UDP an ICMP error, another device and another
+  destination are unaffected, an fw4-like `policy drop` table is untouched,
+  an element expires by itself, an invalid input leaves the old state).
+- **Cost.** `ct direction original` (a field read) skips downloads before
+  any lookup; then one hash lookup of (source, destination) per upload
+  packet: LAN devices by `ether saddr` (which implies `meta iiftype ether`),
+  WireGuard peers by tunnel address. A packet does at most one set lookup.
+  With no block the table does not exist. Traffic bridged inside br-lan or
+  br-guest never reaches the forward hook, and destinations are public only.
+- **MAC for LAN devices.** The MAC is the device's stored identity; its
+  address changes with DHCP and a stale address could block another device.
+  A rotated private Wi-Fi MAC is a new, unassigned device (not blocked,
+  shown in the unassigned list). WireGuard peers have fixed tunnel addresses
+  and no MAC.
+- **Fail open.** Every element has a lifetime of at most three poll
+  intervals (`3 × poll_interval`, at most 900 s) and never beyond the block
+  end. The server refreshes it with every sync. If the server, SSH or the
+  container dies, blocks lift by themselves within that lifetime; a block
+  also ends on time without the server. A reboot clears the table. There is
+  no router cron and no daemon. After the last element expired on its own
+  the empty table stays until the next apply or reboot (one lookup in an
+  empty set per upload packet).
+
+### Server side
+
+- `enforce.Build` (pure, table-tested with an injected clock) turns groups,
+  quota states, assigned devices, exceptions and blockable addresses into
+  the elements and a per-(person, group) block: `blocking`, `excepted`,
+  `no_addresses`, `no_devices` or `truncated` (the router's 4096 limit), and
+  the next moment the plan changes by itself.
+- `enforce.Runner` syncs after every successful poll (the collector kicks
+  it), on every change (quota reached, unblock, device assigned, unassigned
+  or ignored, group edited), when an exception or block ends (a timer), and
+  at least every poll interval. It applies while any element is planned
+  (which refreshes the lifetimes) and once more to clear what an earlier
+  apply left (also across restarts: the stored status keeps the element
+  counts). With every group in shadow and nothing applied before, it never
+  calls the router.
+- Applies use a second SSH connection, so a slow or failing apply never
+  delays or drops snapshot collection. An agent without `apply` (exit 2,
+  "usage") is reported as `unavailable` and collection goes on.
+- **Real blocks are only router-confirmed ones.** A block shows "Blocked
+  until …" only when the latest successful apply contained it and its
+  elements can still be live (confirmed within the element lifetime);
+  otherwise it is pending, failed (with the error) or unavailable. A
+  confirmed count different from the plan's is a failure. Confirmed blocks
+  are stored in `enforced_blocks` (first and last confirmation), apart from
+  `would_be_blocks`; History shows both.
+- **Admins.** The limited person may use the dashboard too, so changes
+  (people, devices, groups and their mode, unblocks) can be limited to
+  `proxy.admin_users`; others can only look. Empty keeps the phase 1
+  behaviour (everyone may change everything) and logs a warning.
+- **Unblock for today** (Today card, with a confirmation dialog): an
+  exception until the block's end (the next reset for daily quotas). Only
+  for enforced groups that are blocked; stored with the dashboard user in
+  `unblocks` (the log) and in the service log, and applied at once. Usage
+  keeps being counted.
+- Timing: a block is applied about a second after the poll whose recompute
+  reaches the limit (usage itself reaches the server with AdGuard's batched
+  query log, so a block can start a few minutes after the limit). An
+  unblock or a group switched to shadow is applied about a second after the
+  request. A re-block after an exception ends within about a second of its
+  end (timer, then one SSH session).
+
+### Known bypasses
+
+- A device that changes its MAC (private Wi-Fi address rotation) is a new
+  device until it is claimed.
+- Addresses the shared table has not seen often enough, or that also answer
+  other names (shared CDN addresses, Google front ends), are never blocked:
+  the service stays reachable through them. The Collector page shows
+  collisions per group.
+- IPv6 is not handled (the LAN has none).
+- Mobile data without the VPN, and a VPN that tunnels all traffic, never
+  reach the router's forward path for these destinations.
+- Blocking an address also blocks anything else the device reaches there
+  (by design only addresses exclusive to the group are used).
 
 ## Devices and people
 
@@ -323,9 +465,8 @@ only.
 1. Shadow mode: router `snapshot`, collector, attribution, activity,
    accounting, quotas evaluated but not enforced, dashboard, device claim.
 2. Calibration week with Screen Time comparison; tune catalogue/thresholds.
-3. Enforcement: router `apply`, AdGuard local filter, nft table, conntrack
-   kill, warnings, override for the owner (end a block early from the
-   dashboard; logged).
+3. Enforcement: router `apply` (nft only), per-group shadow or enforce,
+   "Unblock for today" (logged); warnings later.
 
 ## Decisions made during phase 1
 
@@ -574,8 +715,12 @@ Choices the design left open, taken while building shadow mode.
     sighting, keep it unknown) until they age out after the retention.
   - *Removing* a cohosted suffix, like a strong one, makes the shared table
     forget the group's sightings.
-  - *Phase 3.* Address-based blocking would also block co-hosted downloads
-    from those addresses; that is to be decided with enforcement.
+  - *Phase 3.* Decided with enforcement: an address with enough strong
+    sightings is blocked even if a co-hosted name also answered it (a
+    download from that cache is blocked during a YouTube block); an address
+    known only through a co-hosted name never is. The shared table counts
+    strong sightings apart for this (migration 0007; rows stored before keep
+    their sightings as strong only for groups without a co-hosted name).
 - **Client address from the proxy.** The viewer's address is the trusted
   proxy's `X-Real-Ip`, then the right-most untrusted `X-Forwarded-For`
   entry. Found live: when the proxy trusts a CDN's forwarded headers, the
