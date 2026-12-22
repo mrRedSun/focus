@@ -3,7 +3,7 @@ import type { Device } from "@/features/devices/types";
 
 export interface Me {
   user: string;
-  /** May change people, devices, groups and blocks (proxy.admin_users). */
+  /** May change people, devices and groups (proxy.admin_users). */
   admin: boolean;
   client_ip: string;
   timezone: string;

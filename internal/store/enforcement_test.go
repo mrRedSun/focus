@@ -129,7 +129,7 @@ func TestGroupModeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestUnblocksAndEnforcedBlocks(t *testing.T) {
+func TestEnforcedBlocksAndStatus(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	groups := seed(t, s)
@@ -137,18 +137,6 @@ func TestUnblocksAndEnforcedBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.CreateUnblock(ctx, domain.Unblock{Person: p.ID, Group: groups[0].ID, CreatedAt: t0, Until: t0.Add(8 * time.Hour), CreatedBy: "owner"})
-	if err != nil || u.ID == 0 {
-		t.Fatalf("unblock %+v %v", u, err)
-	}
-	active, err := s.Unblocks(ctx, t0.Add(time.Hour))
-	if err != nil || len(active) != 1 || active[0] != u {
-		t.Fatalf("active = %+v %v", active, err)
-	}
-	if active, _ := s.Unblocks(ctx, t0.Add(8*time.Hour)); len(active) != 0 {
-		t.Fatalf("ended unblock still active: %+v", active)
-	}
-
 	start := domain.MinuteOf(t0)
 	b := domain.EnforcedBlock{Person: p.ID, Group: groups[0].ID, Start: start, End: start + 60, FirstApplied: t0, LastApplied: t0, Addresses: 4, Devices: 2}
 	if err := s.RecordEnforcedBlocks(ctx, []domain.EnforcedBlock{b}); err != nil {

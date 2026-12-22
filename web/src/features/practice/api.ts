@@ -2,7 +2,7 @@ import { http, withQuery } from "@/lib/api/client";
 
 export type Level = "new" | "learning" | "good" | "mastered";
 
-export type NoRewardReason = "" | "no_group" | "shadow" | "not_blocked" | "unblocked" | "cap_reached" | "block_ends";
+export type NoRewardReason = "" | "no_group" | "shadow" | "not_blocked" | "cap_reached" | "block_ends";
 
 export interface Eligibility {
   rewardable: boolean;

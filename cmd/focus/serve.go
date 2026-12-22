@@ -93,7 +93,6 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Status: service.NewStatus(st, service.StatusSettings{
 			PollInterval: cfg.PollInterval, SharedFallback: cfg.Shared.Fallback, BlockMinSightings: cfg.BlockMinSightings,
 		}, now).WithEnforcement(runner),
-		Enforcement: service.NewEnforcement(st, led, runner, log.With("component", "enforcement"), now),
 		Games: service.NewGames(st, led, runner, []game.Game{game.NewMultiplication()}, cfg.Location,
 			log.With("component", "games"), now, uint64(time.Now().UnixNano())),
 	}, httpapi.Options{TrustedProxies: cfg.TrustedProxies, AdminUsers: cfg.AdminUsers, Timezone: cfg.Location.String(), UI: webui.Handler()})
@@ -112,7 +111,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	if len(cfg.AdminUsers) == 0 {
-		log.Warn("proxy.admin_users is empty: every dashboard user can change groups and devices and unblock")
+		log.Warn("proxy.admin_users is empty: every dashboard user can change people, devices and groups")
 	}
 	if cfg.NotifierURL != "" {
 		log.Info("notifier.url is set but not used yet")

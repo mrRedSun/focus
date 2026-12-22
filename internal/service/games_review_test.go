@@ -23,7 +23,7 @@ func TestQuickWinsGiveBackToBackBreaks(t *testing.T) {
 		grants = append(grants, res.Grant)
 	}
 	for i := 1; i < len(grants); i++ {
-		if !grants[i].Start.Equal(grants[i-1].Until) || grants[i].Until.Sub(grants[i].Start) != 3*time.Minute {
+		if !grants[i].Start.Equal(grants[i-1].Until) || grants[i].Until.Sub(grants[i].Start) != 5*time.Minute {
 			t.Fatalf("break %d = [%v, %v), previous ends %v", i+1, grants[i].Start, grants[i].Until, grants[i-1].Until)
 		}
 	}
@@ -34,7 +34,7 @@ func TestQuickWinsGiveBackToBackBreaks(t *testing.T) {
 func TestQueuedBreaksStopAtTheBlockEnd(t *testing.T) {
 	f := newGameFixture(t)
 	reset := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
-	f.now = reset.Add(-5 * time.Minute)
+	f.now = reset.Add(-8 * time.Minute)
 	a := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID).Grant
 	b := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID).Grant
 	if a == nil || b == nil || !b.Start.Equal(a.Until) || !b.Until.Equal(reset) {

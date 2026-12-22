@@ -37,10 +37,10 @@ proxy:
   # Only these peers may assert Remote-User, X-Real-Ip and X-Forwarded-For
   # (the reverse proxy running forward-auth).
   trusted_cidrs: [172.16.0.0/12]
-  # Dashboard users (Remote-User) who may change people, devices, groups and
-  # blocks ("Unblock for today"). Everyone else can only look. Empty lets
-  # every authenticated user change everything: set it before a limited
-  # person gets dashboard access.
+  # Dashboard users (Remote-User) who may change people, devices and groups
+  # (including a group's shadow/enforce switch and limits). Everyone else can
+  # only look and play practice rounds. Empty lets every authenticated user
+  # change everything: set it before a limited person gets dashboard access.
   admin_users: [owner]
 
 attribution:

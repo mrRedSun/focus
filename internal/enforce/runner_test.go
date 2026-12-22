@@ -21,7 +21,6 @@ type fakeStore struct {
 	mu       sync.Mutex
 	groups   []domain.Group
 	devices  []domain.Device
-	unblocks []domain.Unblock
 	grants   []domain.Grant
 	status   domain.EnforcementStatus
 	enforced []domain.EnforcedBlock
@@ -30,15 +29,6 @@ type fakeStore struct {
 func (f *fakeStore) ListGroups(context.Context) ([]domain.Group, error) { return f.groups, nil }
 func (f *fakeStore) ListDevices(context.Context) ([]domain.Device, error) {
 	return f.devices, nil
-}
-func (f *fakeStore) Unblocks(_ context.Context, at time.Time) ([]domain.Unblock, error) {
-	var out []domain.Unblock
-	for _, u := range f.unblocks {
-		if u.Until.After(at) {
-			out = append(out, u)
-		}
-	}
-	return out, nil
 }
 func (f *fakeStore) Grants(_ context.Context, at time.Time) ([]domain.Grant, error) {
 	var out []domain.Grant
@@ -256,8 +246,8 @@ func TestRunnerClearsOnceAfterTheLastBlock(t *testing.T) {
 	if err := f.sync(t); err != nil {
 		t.Fatal(err)
 	}
-	// Unblocked from the dashboard.
-	f.store.unblocks = []domain.Unblock{{Person: 1, Group: 1, CreatedAt: t0, Until: t0.Add(8 * time.Hour)}}
+	// An exception to the block's end leaves nothing to hold.
+	f.store.grants = []domain.Grant{{Person: 1, Group: 1, Start: t0, Until: t0.Add(8 * time.Hour)}}
 	next, err := f.r.Sync(context.Background())
 	if err != nil {
 		t.Fatal(err)

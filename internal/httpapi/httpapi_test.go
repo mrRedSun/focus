@@ -68,12 +68,11 @@ func newHandlerWith(t *testing.T, admins []string) (http.Handler, *store.Store) 
 	led := ledger.New(s, time.UTC)
 	runner := &fakeRunner{}
 	svc := Services{
-		People:      service.NewPeople(s, now),
-		Devices:     service.NewDevices(s, resolver{}, []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}, now),
-		Groups:      service.NewGroups(s, now),
-		Dashboard:   service.NewDashboard(s, led, time.UTC, now).WithEnforcement(runner),
-		Status:      service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true, BlockMinSightings: 3}, now).WithEnforcement(runner),
-		Enforcement: service.NewEnforcement(s, led, runner, slog.New(slog.NewTextHandler(io.Discard, nil)), now),
+		People:    service.NewPeople(s, now),
+		Devices:   service.NewDevices(s, resolver{}, []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}, now),
+		Groups:    service.NewGroups(s, now),
+		Dashboard: service.NewDashboard(s, led, time.UTC, now).WithEnforcement(runner),
+		Status:    service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true, BlockMinSightings: 3}, now).WithEnforcement(runner),
 		Games: service.NewGames(s, led, runner, []game.Game{game.NewMultiplication()}, time.UTC,
 			slog.New(slog.NewTextHandler(io.Discard, nil)), now, 7),
 	}
@@ -438,27 +437,20 @@ func TestGroupMode(t *testing.T) {
 	}
 }
 
-func TestUnblockEndpoint(t *testing.T) {
-	h, s := newHandler(t)
+// A blocked person has no endpoint to lift the block with: the former
+// unblock route is an ordinary unknown one, also for an admin.
+func TestNoUnblockEndpoint(t *testing.T) {
+	h, s := newHandlerWith(t, []string{"alex"})
 	ctx := context.Background()
 	p, _ := s.CreatePerson(ctx, "Sam", t0)
 	key := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
 	if _, err := s.ClaimDevice(ctx, store.Claim{Key: key, IP: netip.MustParseAddr(phoneIP), Person: p.ID, At: t0.Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"person_id":%d,"group_id":1}`, p.ID)
-	if w, out := do(t, h, req{method: "POST", path: "/api/unblocks", body: body}); w.Code != 400 ||
-		!strings.Contains(fmt.Sprint(out), "shadow mode") {
-		t.Fatalf("shadow = %d %v", w.Code, out)
-	}
 	g, _ := s.GetGroup(ctx, 1)
 	g.Mode = domain.ModeEnforce
 	if err := s.UpdateGroup(ctx, g, t0); err != nil {
 		t.Fatal(err)
-	}
-	if w, out := do(t, h, req{method: "POST", path: "/api/unblocks", body: body}); w.Code != 400 ||
-		!strings.Contains(fmt.Sprint(out), "not blocked") {
-		t.Fatalf("not blocked = %d %v", w.Code, out)
 	}
 	m := domain.MinuteOf(t0)
 	var usage []domain.UsageDelta
@@ -471,25 +463,27 @@ func TestUnblockEndpoint(t *testing.T) {
 	if err := ledger.New(s, time.UTC).Recompute(ctx, domain.MinuteRange{From: m - 120, To: m + 1}, m); err != nil {
 		t.Fatal(err)
 	}
-	w, out := do(t, h, req{method: "POST", path: "/api/unblocks", body: body})
-	if w.Code != 201 || out["created_by"] != "alex" || out["until"] != "2026-12-22T04:00:00Z" {
-		t.Fatalf("unblock = %d %v", w.Code, out)
-	}
-	if w, _ := do(t, h, req{method: "POST", path: "/api/unblocks", body: body}); w.Code != 409 {
-		t.Fatalf("again = %d", w.Code)
-	}
-	if w, _ := do(t, h, req{method: "POST", path: "/api/unblocks", body: `{"person_id":1,"group_id":1,"until":"2030-01-01T00:00:00Z"}`}); w.Code != 400 {
-		t.Fatalf("a client-chosen end = %d", w.Code)
-	}
-	if w, _ := do(t, h, req{method: "POST", path: "/api/unblocks", body: body, headers: map[string]string{"Sec-Fetch-Site": "cross-site"}}); w.Code != 403 {
-		t.Fatalf("cross-site = %d", w.Code)
-	}
-
-	w, today := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/today?person=%d", p.ID)})
+	todayPath := fmt.Sprintf("/api/today?person=%d", p.ID)
+	w, today := do(t, h, req{method: "GET", path: todayPath})
 	groups := today["groups"].([]any)
-	if w.Code != 200 || groups[0].(map[string]any)["mode"] != "enforce" || groups[0].(map[string]any)["enforcement"] != nil {
+	group := groups[0].(map[string]any)
+	if w.Code != 200 || group["mode"] != "enforce" || group["enforcement"] != nil || group["quota"].(map[string]any)["would_block"] != true {
 		t.Fatalf("today = %d %v", w.Code, today)
 	}
+	before := w.Body.String()
+
+	body := fmt.Sprintf(`{"person_id":%d,"group_id":1}`, p.ID)
+	w, out := do(t, h, req{method: "POST", path: "/api/unblocks", body: body})
+	if w.Code != 404 || out["error"].(map[string]any)["code"] != "not_found" {
+		t.Fatalf("unblock = %d %s", w.Code, w.Body)
+	}
+	if w, _ := do(t, h, req{method: "GET", path: todayPath}); w.Body.String() != before {
+		t.Fatalf("today changed: %s", w.Body)
+	}
+	if grants, err := s.Grants(ctx, t0); err != nil || len(grants) != 0 {
+		t.Fatalf("grants = %+v %v", grants, err)
+	}
+
 	w, col := do(t, h, req{method: "GET", path: "/api/collector"})
 	enf := col["enforcement"].(map[string]any)
 	if w.Code != 200 || enf["state"] != "ok" || enf["lan_elements"] != 2.0 || enf["min_sightings"] != 3.0 {
@@ -517,7 +511,6 @@ func TestOnlyAdminsChangeThings(t *testing.T) {
 		{method: "POST", path: "/api/devices/claim", body: `{"person_id":1,"label":""}`},
 		{method: "POST", path: "/api/groups", body: `{}`},
 		{method: "PUT", path: "/api/groups/1", body: `{}`},
-		{method: "POST", path: "/api/unblocks", body: `{"person_id":1,"group_id":1}`},
 	} {
 		rq.headers = viewer
 		if w, _ := do(t, h, rq); w.Code != 403 {
@@ -573,7 +566,7 @@ func TestGameEndpoints(t *testing.T) {
 	}
 	w, today := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/today?person=%d", p.ID)})
 	g := today["groups"].([]any)[0].(map[string]any)
-	if w.Code != 200 || g["earned_min"] != 0.0 || g["reward"].(map[string]any)["minutes"] != 3.0 {
+	if w.Code != 200 || g["earned_min"] != 0.0 || g["reward"].(map[string]any)["minutes"] != 5.0 {
 		t.Fatalf("today = %d %v", w.Code, g)
 	}
 }

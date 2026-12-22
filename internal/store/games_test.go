@@ -10,7 +10,8 @@ import (
 )
 
 // A populated schema-6 database gets both phase 3 migrations: groups keep
-// their settings, are in shadow mode and get the default reward.
+// their settings, are in shadow mode and get the reward migration 0008
+// gave existing groups, not today's default for new ones.
 func TestMigrationToEarnMinutesFromAPopulatedDatabase(t *testing.T) {
 	ctx := context.Background()
 	path := schemaAt(t, 6, schema5Groups,
@@ -26,7 +27,7 @@ func TestMigrationToEarnMinutesFromAPopulatedDatabase(t *testing.T) {
 		t.Fatalf("groups %v %v", groups, err)
 	}
 	for _, g := range groups {
-		if g.Mode != domain.ModeShadow || g.Reward != domain.DefaultReward || g.Quota.LimitMin == 0 {
+		if g.Mode != domain.ModeShadow || g.Reward != (domain.Reward{Minutes: 3, Rounds: 5}) || g.Quota.LimitMin == 0 {
 			t.Fatalf("%s = %+v", g.Name, g)
 		}
 	}
@@ -37,6 +38,72 @@ func TestMigrationToEarnMinutesFromAPopulatedDatabase(t *testing.T) {
 	}
 	if got, _ := s.GetGroup(ctx, g.ID); got.Reward != g.Reward {
 		t.Fatalf("reward = %+v", got.Reward)
+	}
+}
+
+// The seed and a group saved without a reward get the default, written
+// explicitly: the column default of migration 0008 is older.
+func TestNewGroupsGetTheDefaultReward(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	groups := seed(t, s)
+	g := groups[0]
+	g.ID, g.Name, g.Domains, g.Reward = 0, "Other", nil, domain.Reward{}
+	created, err := s.CreateGroup(ctx, g, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err = s.ListGroups(ctx)
+	if err != nil || created.ID == 0 || len(groups) != 3 {
+		t.Fatalf("groups %v %v", groups, err)
+	}
+	for _, g := range groups {
+		if g.Reward != (domain.Reward{Minutes: 5, Rounds: 5}) {
+			t.Fatalf("%s reward = %+v", g.Name, g.Reward)
+		}
+	}
+}
+
+// A populated schema-8 database loses only the unblocks table: groups (with
+// mode and reward), enforced blocks, rounds, facts and grants stay.
+func TestMigrationRemovesUnblocksFromAPopulatedDatabase(t *testing.T) {
+	ctx := context.Background()
+	path := schemaAt(t, 8, schema5Groups,
+		`UPDATE groups SET mode = 'enforce', reward_min = 7 WHERE id = 1`,
+		`INSERT INTO people (id, name, created_at) VALUES (1, 'Sam', 0)`,
+		`INSERT INTO unblocks (person_id, group_id, created_at, until, created_by) VALUES (1, 1, 1, 2, 'owner')`,
+		`INSERT INTO enforced_blocks VALUES (1, 1, 100, 200, 6000, 6060, 4, 2)`,
+		`INSERT INTO game_rounds VALUES ('a1', 1, 1, 'multiplication', 'won', 1, 6000, 6900, 6100, 6000000, 2, '{}')`,
+		`INSERT INTO game_facts VALUES (1, 'multiplication', '3x7', 2, 1, 1, 4000, 6100)`,
+		`INSERT INTO grants (person_id, group_id, round_id, created_at, start, until) VALUES (1, 1, 'a1', 6100, 6100, 6400)`,
+	)
+	for range 2 { // the second open must not change anything again
+		s, err := Open(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups, err := s.ListGroups(ctx)
+		if err != nil || len(groups) != 2 || groups[0].Mode != domain.ModeEnforce || groups[1].Mode != domain.ModeShadow ||
+			groups[0].Reward.Minutes != 7 || groups[1].Reward.Minutes != 3 {
+			t.Fatalf("groups %+v %v", groups, err)
+		}
+		if b, err := s.EnforcedBlocks(ctx, domain.MinuteRange{From: 0, To: 1000}); err != nil || len(b) != 1 || b[0].Devices != 2 {
+			t.Fatalf("enforced %+v %v", b, err)
+		}
+		if r, err := s.GetRound(ctx, "a1"); err != nil || r.Status != domain.RoundWon {
+			t.Fatalf("round %+v %v", r, err)
+		}
+		if f, err := s.FactStats(ctx, 1, "multiplication"); err != nil || len(f) != 1 || f[0].Attempts != 2 {
+			t.Fatalf("facts %+v %v", f, err)
+		}
+		if g, err := s.Grants(ctx, time.Unix(6200, 0)); err != nil || len(g) != 1 || g[0].RoundID != "a1" {
+			t.Fatalf("grants %+v %v", g, err)
+		}
+		var left int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'unblocks%'`).Scan(&left); err != nil || left != 0 {
+			t.Fatalf("unblocks objects left: %d %v", left, err)
+		}
+		_ = s.Close()
 	}
 }
 

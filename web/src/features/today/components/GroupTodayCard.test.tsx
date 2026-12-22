@@ -1,5 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, screen } from "@testing-library/react";
 import { mockApi, renderWithProviders } from "@/test/render";
 import type { Enforcement, GroupToday } from "../types";
 import { GroupTodayCard } from "./GroupTodayCard";
@@ -42,17 +41,13 @@ function group(e: Enforcement | null, mode: "shadow" | "enforce" = "enforce"): G
   };
 }
 
-const person = { id: 7, name: "Sam" };
-
-function renderCard(g: GroupToday, canUnblock = true) {
+function renderCard(g: GroupToday) {
   return renderWithProviders(
     <GroupTodayCard
       group={g}
-      person={person}
       dayStart="2026-12-21T00:00:00Z"
       dayEnd="2026-12-22T00:00:00Z"
       timeZone="UTC"
-      canUnblock={canUnblock}
     />,
   );
 }
@@ -88,50 +83,12 @@ describe("GroupTodayCard enforcement", () => {
     expect(screen.getByText(/no address of this group is known well enough/)).toBeInTheDocument();
   });
 
-  it("shows an unblock and offers no second one", () => {
+  it("offers to earn minutes while blocked, and no way to unblock", () => {
     mockApi({});
-    renderCard(
-      group({ ...blocking, status: "excepted", exception: { kind: "unblock", start: "2026-12-21T20:00:00Z", until: "2026-12-22T03:00:00Z" } }),
-    );
-    expect(screen.getByText(/Unblocked until/)).toBeInTheDocument();
-    expect(screen.getByText(/router has lifted the block/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Unblock for today" })).not.toBeInTheDocument();
-  });
-
-  it("asks before unblocking, then unblocks", async () => {
-    const calls = mockApi({
-      "POST /api/unblocks": { id: 1, person_id: 7, group_id: 1, created_at: "", until: "2026-12-22T03:00:00Z", created_by: "alex" },
-    });
     renderCard(group(blocking));
-    await userEvent.click(screen.getByRole("button", { name: "Unblock for today" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/Sam can use Reddit on all their devices until/)).toBeInTheDocument();
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Unblock" }));
-    await waitFor(() => {
-      expect(calls.find((c) => c.method === "POST")?.body).toEqual({ person_id: 7, group_id: 1 });
-    });
-  });
-
-  it("cancelling sends nothing", async () => {
-    const calls = mockApi({});
-    renderCard(group(blocking));
-    await userEvent.click(screen.getByRole("button", { name: "Unblock for today" }));
-    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
-  });
-
-  it("offers no unblock to someone who is not an admin", () => {
-    mockApi({});
-    renderCard(group(blocking), false);
-    expect(screen.getByText(/^Blocked until/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Unblock for today" })).not.toBeInTheDocument();
-  });
-
-  it("offers to earn minutes while blocked", () => {
-    mockApi({});
-    renderCard(group(blocking), false);
     expect(screen.getByRole("link", { name: "Earn 3 minutes" })).toHaveAttribute("href", "/practice?group=1");
+    expect(screen.queryByRole("button", { name: /unblock/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /unblock/i })).not.toBeInTheDocument();
   });
 
   it("counts down an earned break and shows the earned minutes", () => {
@@ -156,11 +113,10 @@ describe("GroupTodayCard enforcement", () => {
     }
   });
 
-  it("shadow groups still say would block, with no unblock", () => {
+  it("shadow groups still say would block, with nothing to earn", () => {
     mockApi({});
     renderCard(group(null, "shadow"));
     expect(screen.getByText(/Would block until/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Unblock for today" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Earn/ })).not.toBeInTheDocument();
   });
 });

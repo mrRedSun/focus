@@ -278,7 +278,7 @@ cron job).
   unblocked).
 - No DNS blocking. A device whose DNS focus cannot see (a VPN) is reached
   only by addresses, and an AdGuard refresh reloads every filter list, which
-  the 3-minute exceptions of phase 3 would trigger again and again.
+  the few-minute breaks of phase 3 would trigger again and again.
 
 ### Router side
 
@@ -367,8 +367,8 @@ end
   `no_addresses`, `no_devices` or `truncated` (the router's 4096 limit), and
   the next moment the plan changes by itself.
 - `enforce.Runner` syncs after every successful poll (the collector kicks
-  it), on every change (quota reached, unblock, device assigned, unassigned
-  or ignored, group edited), when an exception or block ends (a timer), and
+  it), on every change (quota reached, break earned, device assigned,
+  unassigned or ignored, group edited), when an exception or block ends (a timer), and
   at least every poll interval. It applies while any element is planned
   (which refreshes the lifetimes) and once more to clear what an earlier
   apply left (also across restarts: the stored status keeps the element
@@ -385,25 +385,29 @@ end
   are stored in `enforced_blocks` (first and last confirmation), apart from
   `would_be_blocks`; History shows both.
 - **Admins.** The limited person may use the dashboard too, so changes
-  (people, devices, groups and their mode, unblocks) can be limited to
+  (people, devices, groups and their mode) can be limited to
   `proxy.admin_users`; others can only look. Empty keeps the phase 1
   behaviour (everyone may change everything) and logs a warning.
-- **Unblock for today** (Today card, with a confirmation dialog): an
-  exception until the block's end (the next reset for daily quotas). Only
-  for enforced groups that are blocked; stored with the dashboard user in
-  `unblocks` (the log) and in the service log, and applied at once. Usage
-  keeps being counted.
+- **How a block ends.** At the quota's own end (the next reset for daily
+  quotas, the end of the block for rolling ones); for a few minutes with an
+  earned break (below), the only way to lift a block from the Today page;
+  when the group is switched to shadow; or when the server has been down for
+  three poll intervals and the elements expire on the router. Changes to a
+  group's quota or a person's devices are evaluated again at once, so they
+  can lift a block too. There is no "unblock for today": phase 3 had one,
+  and the owner removed it because it made skipping a block too easy
+  (migration 0009 drops its `unblocks` table).
 - Timing: a block is applied about a second after the poll whose recompute
   reaches the limit (usage itself reaches the server with AdGuard's batched
-  query log, so a block can start a few minutes after the limit). An
-  unblock or a group switched to shadow is applied about a second after the
-  request. A re-block after an exception ends within about a second of its
-  end (timer, then one SSH session).
+  query log, so a block can start a few minutes after the limit). A group
+  switched to shadow is applied about a second after the request. A re-block
+  after an exception ends within about a second of its end (timer, then one
+  SSH session).
 
 ### Earning minutes (multiplication practice)
 
-- On a blocked card ("Earn 3 minutes") and on the Practice page. A round is
-  10 questions from 3×3 to 12×12, typed or tapped on a large keypad (the
+- On a blocked card ("Earn 5 minutes", with the group's reward) and on the
+  Practice page. A round is 10 questions from 3×3 to 12×12, typed or tapped on a large keypad (the
   input uses `inputMode="none"` and a 36 px font, so phones show the keypad
   and do not zoom; a keyboard works directly). No timer. A wrong answer shows
   the right one and the question comes back after two others; the round is
@@ -429,9 +433,8 @@ end
   (abandoned) and the page does not offer to resume it. A rewarded round for
   the same group is always resumed, never replaced.
 - Reward: a won round that started while the group was enforced and
-  blocked (not unblocked, and below the group's rewarded rounds per quota
-  day) lifts the block for all the person's devices for the group's reward
-  minutes (default 3) of wall-clock time: a `grants` row, an exception to
+  blocked (and below the group's rewarded rounds per quota day) lifts the block for all the person's devices for the group's reward
+  minutes (default 5) of wall-clock time: a `grants` row, an exception to
   the block, not a higher limit (usage can already be far beyond it).
   Eligibility is checked again at the win, and the daily cap inside the
   answer's transaction. A break never passes the block's end (the reset).
@@ -441,7 +444,7 @@ end
   starts. The planner merges back-to-back exceptions into one, so the router
   is not re-blocked between them and the card counts down to the last end. Usage during a
   break is recorded as usual and shown as "in earned breaks".
-- Per-group settings: `reward minutes` (1 to 30, default 3) and `rewarded
+- Per-group settings: `reward minutes` (1 to 30, default 5) and `rewarded
   rounds per day` (0 = no limit, default 5; counted per quota day, or per
   local day for rolling quotas). Practice without a block or past the cap
   is allowed and the page says before the start that it earns nothing.
@@ -523,7 +526,7 @@ end
    accounting, quotas evaluated but not enforced, dashboard, device claim.
 2. Calibration week with Screen Time comparison; tune catalogue/thresholds.
 3. Enforcement: router `apply` (nft only), per-group shadow or enforce,
-   "Unblock for today" (logged); warnings later.
+   earned breaks; warnings later.
 
 ## Decisions made during phase 1
 

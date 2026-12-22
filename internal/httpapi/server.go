@@ -11,20 +11,19 @@ import (
 
 // Services are the application services the handlers call.
 type Services struct {
-	People      *service.People
-	Devices     *service.Devices
-	Groups      *service.Groups
-	Dashboard   *service.Dashboard
-	Status      *service.Status
-	Enforcement *service.Enforcement
-	Games       *service.Games
+	People    *service.People
+	Devices   *service.Devices
+	Groups    *service.Groups
+	Dashboard *service.Dashboard
+	Status    *service.Status
+	Games     *service.Games
 }
 
 // Options configure the transport.
 type Options struct {
 	// TrustedProxies may assert Remote-User and X-Forwarded-For.
 	TrustedProxies []netip.Prefix
-	// AdminUsers may change people, devices, groups and blocks; empty
+	// AdminUsers may change people, devices and groups; empty
 	// means every authenticated user may.
 	AdminUsers []string
 	// Timezone is reported to the dashboard for formatting times.
@@ -58,7 +57,6 @@ func New(svc Services, opt Options) http.Handler {
 	app.HandleFunc("GET /api/today", a.today)
 	app.HandleFunc("GET /api/history", a.history)
 	app.HandleFunc("GET /api/collector", a.collector)
-	app.HandleFunc("POST /api/unblocks", adminOnly(a.unblock))
 	// Anyone may play: the server decides every reward.
 	app.HandleFunc("GET /api/games/{game}", a.gameStatus)
 	app.HandleFunc("POST /api/games/{game}/rounds", a.startRound)

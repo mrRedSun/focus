@@ -42,7 +42,7 @@ export type BlockStatus = "blocking" | "excepted" | "no_addresses" | "no_devices
 export type RouterState = "applied" | "pending" | "failed" | "unavailable";
 
 export interface BlockException {
-  kind: "unblock" | "earned";
+  kind: "earned";
   start: string;
   until: string;
 }
@@ -58,15 +58,6 @@ export interface Enforcement {
   devices: number;
   exception: BlockException | null;
   last_error: string;
-}
-
-export interface Unblock {
-  id: number;
-  person_id: number;
-  group_id: number;
-  created_at: string;
-  until: string;
-  created_by: string;
 }
 
 export interface GroupToday {

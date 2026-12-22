@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A won round now gives new groups 5 minutes instead of 3 (the seeded groups
+  and the Groups form too). Existing groups keep their value; change it on
+  the Groups page.
+
+### Removed
+
+- "Unblock for today" and `POST /api/unblocks`: it made skipping a block too
+  easy. On the Today page, earning minutes with a practice round is now the
+  only way to lift a block. Migration 0009 drops the `unblocks` table, so
+  rolling back to an earlier build needs the database backup taken before
+  the upgrade.
+
 ### Added
 
 - Enforcement (phase 3). Per group mode `shadow` (default; existing groups
@@ -20,21 +34,21 @@ All notable changes to this project are documented here. The format follows
   co-hosted names do not count. Applies use their own SSH connection; an
   old agent is reported as unavailable and collection goes on.
 - Today shows the router's real state of a block (applied with its
-  addresses, pending, failed with the error, unavailable) and offers
-  "Unblock for today" with a confirmation; unblocks are logged. History
-  shows router-confirmed blocks next to would-be blocks; the Collector page
-  shows the latest apply.
-- Earn minutes: a blocked card offers "Earn 3 minutes", a 10-question
+  addresses, pending, failed with the error, unavailable). History shows
+  router-confirmed blocks next to would-be blocks; the Collector page shows
+  the latest apply.
+- Earn minutes: a blocked card offers "Earn 5 minutes" (the group's reward),
+  a 10-question
   multiplication round (3×3 to 12×12, keypad and keyboard, no timer; missed
   questions come back). The server picks the questions (favouring facts
   often wrong or slow, per person, commuted pairs together), checks every
   answer and decides the win; one round at a time, rounds expire, replays
   are refused. A rewarded win lifts the block for the group's reward
-  minutes (default 3, at most the rewarded rounds per day, default 5) as an
+  minutes (default 5, at most the rewarded rounds per day, default 5) as an
   exception, never past the reset, with a countdown on the card. The
   Practice page shows a mastery grid.
 - `proxy.admin_users`: only these dashboard users may change people,
-  devices, groups and blocks (empty keeps today's behaviour, with a warning).
+  devices and groups (empty keeps today's behaviour, with a warning).
 
 - Router agent `focus-agent snapshot <inode> <offset>` (BusyBox `ash`):
   leases, ARP, LAN/VPN conntrack lines and the query log tail with rotation

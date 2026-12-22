@@ -13,8 +13,3 @@ export function useMe() {
 export function useTimezone(): string {
   return useMe().data?.timezone ?? "UTC";
 }
-
-/** Whether the viewer may change settings and blocks; false until known. */
-export function useIsAdmin(): boolean {
-  return useMe().data?.admin ?? false;
-}

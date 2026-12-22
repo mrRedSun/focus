@@ -3,40 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
 )
-
-// CreateUnblock stores an unblock and returns it with its ID.
-func (s *Store) CreateUnblock(ctx context.Context, u domain.Unblock) (domain.Unblock, error) {
-	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO unblocks (person_id, group_id, created_at, until, created_by) VALUES (?, ?, ?, ?, ?) RETURNING id`,
-		u.Person, u.Group, u.CreatedAt.Unix(), u.Until.Unix(), u.CreatedBy).Scan(&u.ID)
-	return u, err
-}
-
-// Unblocks returns the unblocks that last beyond at, oldest first.
-func (s *Store) Unblocks(ctx context.Context, at time.Time) ([]domain.Unblock, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, person_id, group_id, created_at, until, created_by FROM unblocks
-		WHERE until > ? ORDER BY created_at, id`, at.Unix())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.Unblock
-	for rows.Next() {
-		var u domain.Unblock
-		var created, until int64
-		if err := rows.Scan(&u.ID, &u.Person, &u.Group, &created, &until, &u.CreatedBy); err != nil {
-			return nil, err
-		}
-		u.CreatedAt, u.Until = unixOrZero(created), unixOrZero(until)
-		out = append(out, u)
-	}
-	return out, rows.Err()
-}
 
 // RecordEnforcedBlocks stores blocks the router just confirmed: new blocks
 // are added, known ones get their last confirmation, end and counts.

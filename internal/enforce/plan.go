@@ -20,8 +20,6 @@ const MaxAddressesPerGroup = 256
 type ExceptionKind string
 
 const (
-	// ExceptionUnblock: "Unblock for today" from the dashboard.
-	ExceptionUnblock ExceptionKind = "unblock"
 	// ExceptionEarned: a break earned with a won practice round. It is
 	// an exception to the block, not a higher limit: usage can be far
 	// beyond the limit already.
@@ -209,10 +207,10 @@ func Build(in Input) Plan {
 }
 
 // activeException returns the exception for person and group that covers
-// now, the one lasting longest when several do (an unblock outlasts a
-// break). Exceptions that follow it without a gap (back-to-back earned
-// breaks) extend it, so the plan and the dashboard see one continuous
-// exception and the router is not re-blocked between them.
+// now, the one lasting longest when several do. Exceptions that follow it
+// without a gap (back-to-back earned breaks) extend it, so the plan and the
+// dashboard see one continuous exception and the router is not re-blocked
+// between them.
 func activeException(all []Exception, person domain.PersonID, group domain.GroupID, now time.Time) *Exception {
 	var best *Exception
 	for i := range all {

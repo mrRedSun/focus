@@ -218,17 +218,3 @@ func (a *api) collector(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, toCollector(v))
 }
-
-func (a *api) unblock(w http.ResponseWriter, r *http.Request) {
-	var in unblockInput
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	u, err := a.svc.Enforcement.Unblock(r.Context(), identityFrom(r.Context()).User, in.PersonID, in.GroupID)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, toUnblock(u))
-}
