@@ -9,8 +9,8 @@ their devices, and compares that with a daily or rolling quota.
 measures and shows what it *would* block. A group switched to **enforce**
 on the Groups page is blocked on the router for the person's devices once
 their quota is used (exact addresses of the group only, never a whole CDN),
-with "Unblock for today" on the Today page, and a multiplication round on
-the Practice page that earns a few minutes of break. The approved design is
+and a multiplication round that earns a few minutes of break: on the Today
+page that is the only way to lift a block. The approved design is
 [docs/DESIGN.md](docs/DESIGN.md), including the decisions taken while
 building each phase.
 
@@ -98,6 +98,20 @@ catalogue change.
 | `internal/webui` | Embedded dashboard |
 | `web/` | React + TypeScript + Vite + shadcn/ui + TanStack Query dashboard |
 
+## How a block ends
+
+- The quota's own end: the next reset of a daily quota, or the end of a
+  rolling block.
+- An earned break: winning a multiplication round lifts the block for the
+  group's reward minutes (default 5, at most the group's rewarded rounds per
+  day, default 5), then it returns. This is the only way to lift a block from
+  the Today page.
+- An admin switches the group to shadow on the Groups page. A change to the
+  group's quota or to the person's devices is also evaluated at once and can
+  lift a block.
+- The server is down: the router's elements expire within three poll
+  intervals.
+
 ## Configuration
 
 One YAML file ([deploy/config.example.yaml](deploy/config.example.yaml)) plus
@@ -120,7 +134,7 @@ message naming the field.
 | `networks.wireguard` | `FOCUS_WIREGUARD_CIDRS` | none | Peers identified by tunnel IP |
 | `networks.local` | `FOCUS_LOCAL_CIDRS` | none | Extra destinations that never leave the network (e.g. the router address); flows to them and to the client networks are ignored |
 | `proxy.trusted_cidrs` | `FOCUS_PROXY_CIDRS` | required | Peers allowed to send `Remote-User` / `X-Real-Ip` / `X-Forwarded-For` |
-| `proxy.admin_users` | `FOCUS_ADMIN_USERS` | empty (everyone) | `Remote-User` names allowed to change settings and unblock; comma-separated in the environment |
+| `proxy.admin_users` | `FOCUS_ADMIN_USERS` | empty (everyone) | `Remote-User` names allowed to change people, devices and groups; comma-separated in the environment |
 | `attribution.min_hold` | `FOCUS_ATTRIBUTION_MIN_HOLD` | `15m` | 1 min to 2 h |
 | `attribution.backfill_window` | `FOCUS_BACKFILL_WINDOW` | `15m` | 0 (off) to 20 min; how long an unattributed flow's bytes wait for a late DNS answer. Must stay below the 60 min recompute window |
 | `attribution.backfill_max_flows` | `FOCUS_BACKFILL_MAX_FLOWS` | `20000` | 100 to 1 000 000 flows waiting for an answer; drops are on the Collector page |
@@ -151,8 +165,8 @@ the latest leases and ARP table). Writes require
 `Content-Type: application/json` and are refused when the browser marks them
 cross-site.
 
-Only users in `proxy.admin_users` may change people, devices and groups or
-unblock (403 for anyone else, and the dashboard hides "Unblock for today").
+Only users in `proxy.admin_users` may change people, devices and groups (403
+for anyone else). Anyone signed in may play practice rounds.
 An empty list lets every authenticated user change everything, as before;
 the server logs a warning then. Set it before a limited person gets
 dashboard access, or they can switch their group to shadow.
@@ -313,6 +327,6 @@ From the design, not solved:
   data, a full-tunnel VPN) are not blocked. See DESIGN, "Known bypasses".
 
 Residual risks: the dashboard trusts the proxy's identity completely (without
-`proxy.admin_users`, every authenticated user can edit groups and devices,
-switch a group to shadow and unblock); a race between AdGuard's log
+`proxy.admin_users`, every authenticated user can edit groups and devices
+and so switch a group to shadow); a race between AdGuard's log
 rotation and a snapshot can skip or repeat a few query-log lines.

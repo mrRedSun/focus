@@ -2,9 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
-	"io"
-	"log/slog"
 	"net/netip"
 	"testing"
 	"time"
@@ -49,54 +46,6 @@ func blockedReddit(t *testing.T) (*store.Store, *ledger.Ledger, domain.Person, d
 		t.Fatal(err)
 	}
 	return s, led, alex, reddit, youtube
-}
-
-func TestUnblockForToday(t *testing.T) {
-	s, led, alex, reddit, youtube := blockedReddit(t)
-	ctx := context.Background()
-	runner := &fakeRunner{}
-	e := NewEnforcement(s, led, runner, slog.New(slog.NewTextHandler(io.Discard, nil)), clock)
-
-	if _, err := e.Unblock(ctx, "owner", alex.ID, reddit.ID); !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("shadow group: %v", err)
-	}
-	for _, g := range []domain.Group{reddit, youtube} {
-		g.Mode = domain.ModeEnforce
-		if err := s.UpdateGroup(ctx, g, t0); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := e.Unblock(ctx, "owner", alex.ID, youtube.ID); !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("not blocked: %v", err)
-	}
-	if _, err := e.Unblock(ctx, "owner", 999, reddit.ID); !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("unknown person: %v", err)
-	}
-	if _, err := e.Unblock(ctx, "owner", alex.ID, 999); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("unknown group: %v", err)
-	}
-	if runner.kicks != 0 {
-		t.Fatalf("kicked %d times for refused unblocks", runner.kicks)
-	}
-
-	u, err := e.Unblock(ctx, "owner", alex.ID, reddit.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The next 04:00 in Berlin.
-	if want := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC); !u.Until.Equal(want) || u.CreatedBy != "owner" || !u.CreatedAt.Equal(t0) {
-		t.Fatalf("unblock = %+v", u)
-	}
-	if runner.kicks != 1 {
-		t.Fatalf("kicks = %d, want an immediate apply", runner.kicks)
-	}
-	if _, err := e.Unblock(ctx, "owner", alex.ID, reddit.ID); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("second unblock: %v", err)
-	}
-	logged, _ := s.Unblocks(ctx, t0)
-	if len(logged) != 1 {
-		t.Fatalf("log = %+v", logged)
-	}
 }
 
 func TestTodayShowsTheRouterState(t *testing.T) {

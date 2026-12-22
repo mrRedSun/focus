@@ -271,7 +271,6 @@ func (s *Store) Prune(ctx context.Context, rawBefore, chargedBefore domain.Minut
 			{`DELETE FROM charged_minutes WHERE minute < ?`, chargedBefore},
 			{`DELETE FROM would_be_blocks WHERE end_min < ?`, chargedBefore},
 			{`DELETE FROM enforced_blocks WHERE end_min < ?`, chargedBefore},
-			{`DELETE FROM unblocks WHERE until < ?`, chargedBefore.Time().Unix()},
 			{`DELETE FROM grants WHERE until < ?`, chargedBefore.Time().Unix()},
 			{`DELETE FROM game_rounds WHERE status <> 'active' AND started_at < ?`, rawBefore.Time().Unix()},
 		} {

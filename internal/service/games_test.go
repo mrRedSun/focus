@@ -98,7 +98,7 @@ func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
 	f := newGameFixture(t)
 	ctx := context.Background()
 	st, err := f.g.Status(ctx, "multiplication", f.person.ID, groupPtr(f.reddit.ID))
-	if err != nil || !st.Eligibility.Rewardable || st.Eligibility.RewardMin != 3 || st.Eligibility.MaxRounds != 5 || len(st.Mastery) != 55 {
+	if err != nil || !st.Eligibility.Rewardable || st.Eligibility.RewardMin != 5 || st.Eligibility.MaxRounds != 5 || len(st.Mastery) != 55 {
 		t.Fatalf("status = %+v %v", st.Eligibility, err)
 	}
 	v := f.start(t, groupPtr(f.reddit.ID))
@@ -114,8 +114,8 @@ func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
 	if res.Grant == nil || res.Round.Status != domain.RoundWon || res.Round.Answered != game.RoundSize+1 {
 		t.Fatalf("win = %+v", res)
 	}
-	if !res.Grant.Start.Equal(f.now) || !res.Grant.Until.Equal(f.now.Add(3*time.Minute)) {
-		t.Fatalf("grant = %+v, want 3 minutes from now", res.Grant)
+	if !res.Grant.Start.Equal(f.now) || !res.Grant.Until.Equal(f.now.Add(5*time.Minute)) {
+		t.Fatalf("grant = %+v, want 5 minutes from now", res.Grant)
 	}
 	if f.runner.kicks != 1 {
 		t.Fatalf("kicks = %d, want the block lifted at once", f.runner.kicks)
@@ -246,11 +246,6 @@ func TestPracticeWithoutRewardIsAllowed(t *testing.T) {
 	_ = f.s.UpdateGroup(ctx, f.youtube, t0)
 	if st, _ := f.g.Status(ctx, "multiplication", f.person.ID, groupPtr(f.youtube.ID)); st.Eligibility.Reason != NoRewardNotBlocked {
 		t.Fatalf("not blocked: %+v", st.Eligibility)
-	}
-	// Unblocked for today: nothing to earn.
-	_, _ = f.s.CreateUnblock(ctx, domain.Unblock{Person: f.person.ID, Group: f.reddit.ID, CreatedAt: f.now, Until: f.now.Add(time.Hour)})
-	if st, _ := f.g.Status(ctx, "multiplication", f.person.ID, groupPtr(f.reddit.ID)); st.Eligibility.Reason != NoRewardUnblocked {
-		t.Fatalf("unblocked: %+v", st.Eligibility)
 	}
 	if _, err := f.g.Status(ctx, "chess", f.person.ID, nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown game: %v", err)

@@ -115,9 +115,9 @@ func TestBuild(t *testing.T) {
 			status: StatusBlocking, next: t0.Add(8 * time.Hour),
 		},
 		{
-			name: "an unblock lifts it until its end",
+			name: "an exception lasting to the block's end lifts it",
 			edit: func(in *Input) {
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionUnblock, Start: t0.Add(-time.Minute), Until: t0.Add(8 * time.Hour)}}
+				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Minute), Until: t0.Add(8 * time.Hour)}}
 			},
 			status: StatusExcepted, next: t0.Add(8 * time.Hour),
 		},
@@ -152,7 +152,7 @@ func TestBuild(t *testing.T) {
 		{
 			name: "a shorter exception ends before the block",
 			edit: func(in *Input) {
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionUnblock, Start: t0.Add(-time.Minute), Until: t0.Add(3 * time.Minute)}}
+				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Minute), Until: t0.Add(3 * time.Minute)}}
 			},
 			status: StatusExcepted, next: t0.Add(3 * time.Minute),
 		},
@@ -161,7 +161,7 @@ func TestBuild(t *testing.T) {
 			edit: func(in *Input) {
 				in.Devices = []Device{phone}
 				in.Addresses[1] = []netip.Addr{addrA}
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionUnblock, Start: t0.Add(-time.Hour), Until: t0}}
+				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Hour), Until: t0}}
 			},
 			want:   []elem{{"02:00:00:00:00:01", addrA, refresh}},
 			status: StatusBlocking, next: t0.Add(8 * time.Hour),

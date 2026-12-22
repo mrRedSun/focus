@@ -1,4 +1,4 @@
-import { useIsAdmin, useTimezone } from "@/features/me/queries";
+import { useTimezone } from "@/features/me/queries";
 import { useSelectedPerson } from "@/features/people/useSelectedPerson";
 import { PageHeader } from "@/app/PageHeader";
 import { QueryState } from "@/app/QueryState";
@@ -10,7 +10,6 @@ export function TodayPage() {
   const { personId } = useSelectedPerson();
   const today = useToday(personId);
   const timeZone = useTimezone();
-  const admin = useIsAdmin();
   return (
     <>
       <PageHeader
@@ -31,11 +30,9 @@ export function TodayPage() {
                 <GroupTodayCard
                   key={g.group_id}
                   group={g}
-                  person={t.person}
                   dayStart={t.day_start}
                   dayEnd={t.day_end}
                   timeZone={timeZone}
-                  canUnblock={admin}
                 />
               ))}
             </div>

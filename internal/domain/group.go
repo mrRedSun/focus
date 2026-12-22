@@ -104,7 +104,7 @@ type Reward struct {
 }
 
 // DefaultReward is the reward of a new group.
-var DefaultReward = Reward{Minutes: 3, Rounds: 5}
+var DefaultReward = Reward{Minutes: 5, Rounds: 5}
 
 // Limits for validation; generous but bounded.
 const (

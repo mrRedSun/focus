@@ -25,7 +25,6 @@ const RoundLifetime = 15 * time.Minute
 type GameStore interface {
 	GetGroup(ctx context.Context, id domain.GroupID) (domain.Group, error)
 	PersonExists(ctx context.Context, id domain.PersonID) (bool, error)
-	Unblocks(ctx context.Context, at time.Time) ([]domain.Unblock, error)
 	Grants(ctx context.Context, at time.Time) ([]domain.Grant, error)
 	CountGrants(ctx context.Context, person domain.PersonID, group domain.GroupID, since time.Time) (int, error)
 	CreateRound(ctx context.Context, r domain.GameRound) error
@@ -72,7 +71,6 @@ const (
 	NoRewardNoGroup    = "no_group"    // practice without a group
 	NoRewardShadow     = "shadow"      // the group is not enforced
 	NoRewardNotBlocked = "not_blocked" // the quota is not used up
-	NoRewardUnblocked  = "unblocked"   // unblocked for today already
 	NoRewardCapReached = "cap_reached" // the rewarded rounds of the day are used
 	NoRewardBlockEnds  = "block_ends"  // the block ends before the reward would start
 )
@@ -400,16 +398,6 @@ func (g *Games) eligibility(ctx context.Context, person domain.PersonID, group *
 	if !el.BlockedUntil.After(now) {
 		el.Reason = NoRewardNotBlocked
 		return el, nil
-	}
-	unblocks, err := g.store.Unblocks(ctx, now)
-	if err != nil {
-		return el, err
-	}
-	for _, u := range unblocks {
-		if u.Person == person && u.Group == grp.ID && !u.CreatedAt.After(now) {
-			el.Reason = NoRewardUnblocked
-			return el, nil
-		}
 	}
 	if el.MaxRounds > 0 && el.RoundsToday >= el.MaxRounds {
 		el.Reason = NoRewardCapReached

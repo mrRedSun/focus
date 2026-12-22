@@ -77,7 +77,7 @@ export const emptyGroup: GroupForm = {
   },
   quota: { model: "daily", limit_min: 30, reset_at: "04:00", window_min: 60, block_min: 30 },
   mode: "shadow",
-  reward: { minutes: 3, rounds: 5 },
+  reward: { minutes: 5, rounds: 5 },
 };
 
 export function toForm(g: Group): GroupForm {

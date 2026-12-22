@@ -30,7 +30,7 @@ type Groups struct {
 func NewGroups(s GroupStore, now func() time.Time) *Groups { return &Groups{store: s, now: now} }
 
 // OnChange sets a function to call after a group was created or changed
-// (the enforcement kick: a group switched to shadow is unblocked at once).
+// (the enforcement kick: a group switched to shadow has its block lifted at once).
 func (g *Groups) OnChange(f func()) { g.changed = f }
 
 func (g *Groups) notify() {

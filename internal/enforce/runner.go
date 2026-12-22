@@ -19,7 +19,6 @@ import (
 type Store interface {
 	ListGroups(ctx context.Context) ([]domain.Group, error)
 	ListDevices(ctx context.Context) ([]domain.Device, error)
-	Unblocks(ctx context.Context, at time.Time) ([]domain.Unblock, error)
 	Grants(ctx context.Context, at time.Time) ([]domain.Grant, error)
 	RecordEnforcedBlocks(ctx context.Context, blocks []domain.EnforcedBlock) error
 	EnforcementStatus(ctx context.Context) (domain.EnforcementStatus, error)
@@ -133,8 +132,8 @@ func NewRunner(s Store, q Quotas, a Addresses, r router.Enforcer, settings Setti
 	}
 }
 
-// Kick asks for a sync as soon as possible (a quota, unblock, device or
-// group changed). It never blocks.
+// Kick asks for a sync as soon as possible (a quota, earned break, device
+// or group changed). It never blocks.
 func (r *Runner) Kick() {
 	select {
 	case r.kick <- struct{}{}:
@@ -305,10 +304,6 @@ func (r *Runner) input(ctx context.Context, now time.Time, addrs map[domain.Grou
 	if err != nil {
 		return Input{}, fmt.Errorf("load devices: %w", err)
 	}
-	unblocks, err := r.store.Unblocks(ctx, now)
-	if err != nil {
-		return Input{}, fmt.Errorf("load unblocks: %w", err)
-	}
 	grants, err := r.store.Grants(ctx, now)
 	if err != nil {
 		return Input{}, fmt.Errorf("load grants: %w", err)
@@ -321,9 +316,6 @@ func (r *Runner) input(ctx context.Context, now time.Time, addrs map[domain.Grou
 		if d.PersonID != nil && !d.Ignored {
 			in.Devices = append(in.Devices, Device{ID: d.ID, Person: *d.PersonID, Key: d.Key})
 		}
-	}
-	for _, u := range unblocks {
-		in.Exceptions = append(in.Exceptions, Exception{Person: u.Person, Group: u.Group, Kind: ExceptionUnblock, Start: u.CreatedAt, Until: u.Until})
 	}
 	for _, g := range grants {
 		in.Exceptions = append(in.Exceptions, Exception{Person: g.Person, Group: g.Group, Kind: ExceptionEarned, Start: g.Start, Until: g.Until})

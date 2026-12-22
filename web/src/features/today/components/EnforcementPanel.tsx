@@ -21,7 +21,7 @@ function plural(n: number, one: string, many: string) {
  */
 export function EnforcementPanel({ enforcement: e, timeZone, actions }: Props) {
   const until = formatDateTime(e.until, timeZone);
-  if (e.status === "excepted" && e.exception?.kind === "earned") {
+  if (e.status === "excepted" && e.exception) {
     return (
       <div className="space-y-2" data-testid="enforcement">
         <BreakCountdown until={e.exception.until} timeZone={timeZone} />
@@ -29,19 +29,6 @@ export function EnforcementPanel({ enforcement: e, timeZone, actions }: Props) {
           {e.router === "applied" ? "The router has lifted the block for the break." : "Waiting for the router to lift the block…"}{" "}
           Usage during the break still counts.
         </p>
-        {actions}
-      </div>
-    );
-  }
-  if (e.status === "excepted" && e.exception) {
-    return (
-      <div className="space-y-2" data-testid="enforcement">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary">Unblocked until {formatDateTime(e.exception.until, timeZone)}</Badge>
-          <span className="text-xs text-muted-foreground">
-            {e.router === "applied" ? "The router has lifted the block." : "Waiting for the router to lift the block…"}
-          </span>
-        </div>
         {actions}
       </div>
     );

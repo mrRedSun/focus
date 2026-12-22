@@ -2,19 +2,6 @@ package domain
 
 import "time"
 
-// Unblock lifts a person's block of a group until Until ("Unblock for
-// today": the block's end, which for a daily quota is the next reset). The
-// rows are also the log of who unblocked what.
-type Unblock struct {
-	ID        int64
-	Person    PersonID
-	Group     GroupID
-	CreatedAt time.Time
-	Until     time.Time
-	// CreatedBy is the dashboard user (forward-auth identity).
-	CreatedBy string
-}
-
 // EnforcedBlock is a block the router confirmed, as opposed to a
 // WouldBeBlock, which the policy computes in both modes.
 type EnforcedBlock struct {

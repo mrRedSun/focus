@@ -46,7 +46,7 @@ type Config struct {
 	LocalNets []netip.Prefix
 	// TrustedProxies may set Remote-User and X-Forwarded-For.
 	TrustedProxies []netip.Prefix
-	// AdminUsers may change settings and blocks; empty means everyone.
+	// AdminUsers may change people, devices and groups; empty means everyone.
 	AdminUsers []string
 	// AddressHold is the minimum time an attributed address is remembered.
 	AddressHold time.Duration

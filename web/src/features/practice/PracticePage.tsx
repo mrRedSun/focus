@@ -22,8 +22,6 @@ function noReward(reason: NoRewardReason, e: Eligibility): string {
       return `${g} is in shadow mode, so nothing is blocked to earn back.`;
     case "not_blocked":
       return `${g} is not blocked right now.`;
-    case "unblocked":
-      return `${g} is already unblocked for today.`;
     case "cap_reached":
       return `All ${String(e.max_rounds)} rewarded rounds for today are used.`;
     case "block_ends":

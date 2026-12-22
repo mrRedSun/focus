@@ -53,24 +53,3 @@ func toEnforcement(b *enforce.BlockView, st domain.EnforcementStatus) *enforceme
 	}
 	return out
 }
-
-type unblockInput struct {
-	PersonID domain.PersonID `json:"person_id"`
-	GroupID  domain.GroupID  `json:"group_id"`
-}
-
-type unblockDTO struct {
-	ID        int64           `json:"id"`
-	PersonID  domain.PersonID `json:"person_id"`
-	GroupID   domain.GroupID  `json:"group_id"`
-	CreatedAt string          `json:"created_at"`
-	Until     string          `json:"until"`
-	CreatedBy string          `json:"created_by"`
-}
-
-func toUnblock(u domain.Unblock) unblockDTO {
-	return unblockDTO{
-		ID: u.ID, PersonID: u.Person, GroupID: u.Group, CreatedAt: u.CreatedAt.UTC().Format(time.RFC3339),
-		Until: u.Until.UTC().Format(time.RFC3339), CreatedBy: u.CreatedBy,
-	}
-}
