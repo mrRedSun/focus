@@ -558,7 +558,8 @@ func TestGameEndpoints(t *testing.T) {
 		t.Fatalf("a client-claimed win = %d", w.Code)
 	}
 	w, res := do(t, h, req{method: "POST", path: path, body: `{"seq":1,"answer":"0"}`, headers: viewer})
-	if w.Code != 200 || res["correct"] != false || res["expected"].(float64) < 9 || res["won"] != false {
+	if w.Code != 200 || res["correct"] != false || res["expected"].(float64) < 9 || res["won"] != false ||
+		res["round"].(map[string]any)["retry"] != 1.0 {
 		t.Fatalf("wrong answer = %d %v", w.Code, res)
 	}
 	if w, _ := do(t, h, req{method: "POST", path: "/api/games/rounds/nope/answers", body: `{"seq":1,"answer":"1"}`, headers: viewer}); w.Code != 404 {

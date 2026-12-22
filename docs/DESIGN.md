@@ -414,7 +414,9 @@ end
   drawn by weight without replacement: unseen facts 3, otherwise
   `1 + 6 × wrong rate + min(average s / 2, 3)`, +2 when the last answer was
   wrong, halved once mastered (three right in a row at ≤ 4 s on average).
-  The page shows a 10×10 mastery grid (new, learning, good, mastered).
+  The page shows a 10×10 mastery grid (new, learning, good, mastered); while
+  a round is played it shows no products, in the cells, tooltips or labels.
+  The round shows how many missed questions still wait to be answered.
 - The server generates the questions and checks every answer; the browser
   sees only the current prompt and a sequence number. An answer must name
   the current question (`seq`), and the store updates the round only if it
@@ -422,15 +424,22 @@ end
   "win" changes nothing (409). One active round per person (a unique index;
   starting again resumes it), so rounds cannot run in parallel for a double
   reward. Rounds expire 15 minutes after the start. The round ID is a
-  random 128-bit token.
+  random 128-bit token. A practice round, or one for another group, gives
+  way to a round that can earn minutes: starting one ends the old round
+  (abandoned) and the page does not offer to resume it. A rewarded round for
+  the same group is always resumed, never replaced.
 - Reward: a won round that started while the group was enforced and
   blocked (not unblocked, and below the group's rewarded rounds per quota
   day) lifts the block for all the person's devices for the group's reward
   minutes (default 3) of wall-clock time: a `grants` row, an exception to
   the block, not a higher limit (usage can already be far beyond it).
   Eligibility is checked again at the win, and the daily cap inside the
-  answer's transaction. A break never passes the block's end (the reset);
-  a second win during a break starts where the first ends. Usage during a
+  answer's transaction. A break never passes the block's end (the reset).
+  A new break starts at the end of the person's breaks already earned for
+  the group, running or queued, so quick wins give back-to-back breaks; once
+  those reach the block's end, a round is practice and says so before it
+  starts. The planner merges back-to-back exceptions into one, so the router
+  is not re-blocked between them and the card counts down to the last end. Usage during a
   break is recorded as usual and shown as "in earned breaks".
 - Per-group settings: `reward minutes` (1 to 30, default 3) and `rewarded
   rounds per day` (0 = no limit, default 5; counted per quota day, or per

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/game"
+	"github.com/mrRedSun/focus/internal/ledger"
 	"github.com/mrRedSun/focus/internal/store"
 )
 
@@ -22,6 +23,7 @@ type gameFixture struct {
 	person  domain.Person
 	reddit  domain.Group
 	youtube domain.Group
+	led     *ledger.Ledger
 	now     time.Time
 }
 
@@ -34,7 +36,7 @@ func newGameFixture(t *testing.T) *gameFixture {
 	if err := s.UpdateGroup(context.Background(), reddit, t0); err != nil {
 		t.Fatal(err)
 	}
-	f := &gameFixture{s: s, runner: &fakeRunner{}, person: alex, reddit: reddit, youtube: youtube, now: t0}
+	f := &gameFixture{s: s, runner: &fakeRunner{}, person: alex, reddit: reddit, youtube: youtube, led: led, now: t0}
 	loc, _ := time.LoadLocation("Europe/Berlin")
 	f.g = NewGames(s, led, f.runner, []game.Game{game.NewMultiplication()}, loc,
 		slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return f.now }, 1)

@@ -90,21 +90,26 @@ type Eligibility struct {
 	BlockedUntil time.Time
 	// dayStart is where the rewarded rounds of the day are counted from.
 	dayStart time.Time
+	// breaksEnd is when the person's earned breaks for the group (running
+	// or queued) end, or now without any: where a new break would start.
+	breaksEnd time.Time
 }
 
 // RoundView is what the browser may know about a round.
 type RoundView struct {
-	ID        string
-	Game      string
-	Group     *domain.GroupID
-	Status    domain.RoundStatus
-	Rewarded  bool
-	Seq       int
-	Prompt    string
-	Correct   int
-	Total     int
-	Answered  int
-	Wrong     int
+	ID       string
+	Game     string
+	Group    *domain.GroupID
+	Status   domain.RoundStatus
+	Rewarded bool
+	Seq      int
+	Prompt   string
+	Correct  int
+	Total    int
+	Answered int
+	Wrong    int
+	// Retry is how many missed questions still wait to be answered right.
+	Retry     int
 	ExpiresAt time.Time
 }
 
@@ -167,7 +172,7 @@ func (g *Games) Status(ctx context.Context, name string, person domain.PersonID,
 	if err != nil {
 		return GameStatus{}, err
 	}
-	if active != nil {
+	if active != nil && !replaces(el, group, *active) {
 		v, err := view(*active)
 		if err != nil {
 			return GameStatus{}, err
@@ -198,15 +203,24 @@ func (g *Games) Start(ctx context.Context, name string, person domain.PersonID, 
 		return RoundView{}, err
 	}
 	now := g.now()
-	if active, err := g.active(ctx, person, now); err != nil || active != nil {
-		if err != nil {
-			return RoundView{}, err
-		}
-		return view(*active)
-	}
 	el, err := g.eligibility(ctx, person, group, now)
 	if err != nil {
 		return RoundView{}, err
+	}
+	active, err := g.active(ctx, person, now)
+	if err != nil {
+		return RoundView{}, err
+	}
+	if active != nil {
+		if !replaces(el, group, *active) {
+			return view(*active)
+		}
+		// A practice round, or one for another group, gives way to a round
+		// that can earn minutes. Only one round is ever active, so this
+		// cannot give two rewards.
+		if _, err := g.store.FinishRound(ctx, active.ID, domain.RoundAbandoned, now); err != nil {
+			return RoundView{}, err
+		}
 	}
 	stats, err := g.stats(ctx, person, gm)
 	if err != nil {
@@ -339,23 +353,14 @@ func (g *Games) Abandon(ctx context.Context, id string) error {
 }
 
 // grantFor checks a won round's reward again and returns the grant: from
-// now (or the end of a break still running) for the reward minutes, never
-// past the block's end.
+// now, or from the end of the person's breaks already earned for the group
+// (running or queued), for the reward minutes, never past the block's end.
 func (g *Games) grantFor(ctx context.Context, r domain.GameRound, now time.Time) (*domain.Grant, Eligibility, string, error) {
 	el, err := g.eligibility(ctx, r.Person, r.Group, now)
 	if err != nil || !el.Rewardable {
 		return nil, el, el.Reason, err
 	}
-	grants, err := g.store.Grants(ctx, now)
-	if err != nil {
-		return nil, el, "", err
-	}
-	start := now
-	for _, gr := range grants {
-		if gr.Person == r.Person && gr.Group == *r.Group && !gr.Start.After(now) && gr.Until.After(start) {
-			start = gr.Until
-		}
-	}
+	start := el.breaksEnd
 	until := start.Add(time.Duration(el.RewardMin) * time.Minute)
 	if until.After(el.BlockedUntil) {
 		until = el.BlockedUntil
@@ -410,6 +415,20 @@ func (g *Games) eligibility(ctx context.Context, person domain.PersonID, group *
 		el.Reason = NoRewardCapReached
 		return el, nil
 	}
+	grants, err := g.store.Grants(ctx, now)
+	if err != nil {
+		return el, err
+	}
+	el.breaksEnd = now
+	for _, gr := range grants {
+		if gr.Person == person && gr.Group == grp.ID && gr.Until.After(el.breaksEnd) {
+			el.breaksEnd = gr.Until
+		}
+	}
+	if !el.breaksEnd.Before(el.BlockedUntil) {
+		el.Reason = NoRewardBlockEnds
+		return el, nil
+	}
 	el.Rewardable = true
 	return el, nil
 }
@@ -461,6 +480,16 @@ func (g *Games) checkPerson(ctx context.Context, person domain.PersonID) error {
 	return nil
 }
 
+// replaces reports whether a round that can earn minutes for group (as el
+// says) should replace the active one instead of resuming it: the active
+// one is practice, or is for another group.
+func replaces(el Eligibility, group *domain.GroupID, active domain.GameRound) bool {
+	if !el.Rewardable || group == nil {
+		return false
+	}
+	return !active.Rewarded || active.Group == nil || *active.Group != *group
+}
+
 func view(r domain.GameRound) (RoundView, error) {
 	var round game.Round
 	if err := json.Unmarshal(r.State, &round); err != nil {
@@ -468,7 +497,8 @@ func view(r domain.GameRound) (RoundView, error) {
 	}
 	v := RoundView{
 		ID: r.ID, Game: r.Game, Group: r.Group, Status: r.Status, Rewarded: r.Rewarded, Seq: round.Seq,
-		Correct: round.Correct(), Total: len(round.Items), Answered: round.Answered, Wrong: round.Wrong, ExpiresAt: r.ExpiresAt,
+		Correct: round.Correct(), Total: len(round.Items), Answered: round.Answered, Wrong: round.Wrong, Retry: round.Retry(),
+		ExpiresAt: r.ExpiresAt,
 	}
 	if it, ok := round.Current(); ok && r.Status == domain.RoundActive {
 		v.Prompt = it.Prompt

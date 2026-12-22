@@ -68,7 +68,7 @@ export function RoundPlay({ round: initial, onWon, onLost }: Props) {
           <span>
             {round.correct} of {round.total} right
           </span>
-          {round.wrong > 0 && <span>{round.wrong} to try again</span>}
+          {round.retry > 0 && <span>{round.retry} to try again</span>}
         </div>
         <Progress value={(round.correct / round.total) * 100} aria-label="Round progress" />
         <p className="text-xs text-muted-foreground">{round.rewarded ? "Winning this round earns a break." : "Practice round: no break to earn."}</p>

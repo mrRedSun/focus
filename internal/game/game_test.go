@@ -218,3 +218,19 @@ func fmtSscan(prompt string, a, b *int) (int, error) {
 	*b, err = ParseAnswer(parts[1])
 	return 2, err
 }
+
+func TestRetryCountsMissedQuestionsStillWaiting(t *testing.T) {
+	r := NewRound(items(4))
+	first, _ := r.Current()
+	_, _ = r.Answer(1, first.Answer+1)
+	if r.Retry() != 1 {
+		t.Fatalf("retry = %d", r.Retry())
+	}
+	for r.Retry() > 0 {
+		it, _ := r.Current()
+		_, _ = r.Answer(r.Seq, it.Answer)
+	}
+	if r.Wrong != 1 || r.Correct() != 3 {
+		t.Fatalf("round = %+v: the missed one was answered right before the others", r)
+	}
+}

@@ -210,7 +210,9 @@ func Build(in Input) Plan {
 
 // activeException returns the exception for person and group that covers
 // now, the one lasting longest when several do (an unblock outlasts a
-// break).
+// break). Exceptions that follow it without a gap (back-to-back earned
+// breaks) extend it, so the plan and the dashboard see one continuous
+// exception and the router is not re-blocked between them.
 func activeException(all []Exception, person domain.PersonID, group domain.GroupID, now time.Time) *Exception {
 	var best *Exception
 	for i := range all {
@@ -226,6 +228,14 @@ func activeException(all []Exception, person domain.PersonID, group domain.Group
 		return nil
 	}
 	c := *best
+	for extended := true; extended; {
+		extended = false
+		for _, ex := range all {
+			if ex.Person == person && ex.Group == group && !ex.Start.After(c.Until) && ex.Until.After(c.Until) {
+				c.Until, extended = ex.Until, true
+			}
+		}
+	}
 	return &c
 }
 

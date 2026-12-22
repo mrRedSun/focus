@@ -373,3 +373,31 @@ func TestRunnerEarnedBreakLiftsAndReturns(t *testing.T) {
 		t.Fatalf("re-block: err %v calls %+v", err, f.router.calls)
 	}
 }
+
+// Back-to-back breaks never re-block the router in between.
+func TestRunnerBackToBackBreaksStayLifted(t *testing.T) {
+	f := newFixture(domain.ModeEnforce)
+	f.store.grants = []domain.Grant{
+		{Person: 1, Group: 1, Start: t0, Until: t0.Add(3 * time.Minute)},
+		{Person: 1, Group: 1, Start: t0.Add(3 * time.Minute), Until: t0.Add(6 * time.Minute)},
+	}
+	for _, at := range []time.Duration{0, 3 * time.Minute, 3*time.Minute + time.Second, 5 * time.Minute} {
+		f.now = t0.Add(at)
+		next, err := f.r.Sync(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range f.router.calls {
+			if len(c) != 0 {
+				t.Fatalf("at +%v apply %d blocked again: %+v", at, i, c)
+			}
+		}
+		if b := f.r.View().Blocks[0]; b.Status != StatusExcepted || !b.Exception.Until.Equal(t0.Add(6*time.Minute)) || !next.Equal(t0.Add(6*time.Minute)) {
+			t.Fatalf("at +%v: block %+v next %v", at, b, next)
+		}
+	}
+	f.now = t0.Add(6 * time.Minute)
+	if err := f.sync(t); err != nil || len(f.router.calls[len(f.router.calls)-1]) == 0 {
+		t.Fatalf("not blocked again after the last break: %v", err)
+	}
+}

@@ -153,7 +153,8 @@ export function PracticePage() {
                     <CardTitle>Times tables</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <MasteryGrid cells={s.mastery} />
+                    <MasteryGrid cells={s.mastery} showProducts={!playing} />
+                    {playing && <p className="mt-2 text-center text-xs text-muted-foreground">Answers show again after the round.</p>}
                   </CardContent>
                 </Card>
               </div>

@@ -21,13 +21,14 @@ type roundDTO struct {
 	Total     int                `json:"total"`
 	Answered  int                `json:"answered"`
 	Wrong     int                `json:"wrong"`
+	Retry     int                `json:"retry"`
 	ExpiresAt string             `json:"expires_at"`
 }
 
 func toRound(v service.RoundView) roundDTO {
 	return roundDTO{
 		ID: v.ID, Game: v.Game, GroupID: v.Group, Status: v.Status, Rewarded: v.Rewarded, Seq: v.Seq, Prompt: v.Prompt,
-		Correct: v.Correct, Total: v.Total, Answered: v.Answered, Wrong: v.Wrong, ExpiresAt: v.ExpiresAt.UTC().Format(time.RFC3339),
+		Correct: v.Correct, Total: v.Total, Answered: v.Answered, Wrong: v.Wrong, Retry: v.Retry, ExpiresAt: v.ExpiresAt.UTC().Format(time.RFC3339),
 	}
 }
 

@@ -12,8 +12,12 @@ const labels: Record<Level, string> = { new: "Not asked yet", learning: "Learnin
 
 const factors = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
-/** The multiplication table 3–12, each cell coloured by how well it is known (a×b and b×a share a cell's record). */
-export function MasteryGrid({ cells }: { cells: MasteryCell[] }) {
+/**
+ * The multiplication table 3–12, each cell coloured by how well it is known
+ * (a×b and b×a share a record). With showProducts false (during a round) no
+ * cell, tooltip or label gives an answer away.
+ */
+export function MasteryGrid({ cells, showProducts = true }: { cells: MasteryCell[]; showProducts?: boolean }) {
   const byFact = new Map(cells.map((c) => [c.fact, c]));
   const cell = (a: number, b: number) => byFact.get(`${String(Math.min(a, b))}x${String(Math.max(a, b))}`);
   return (
@@ -46,10 +50,10 @@ export function MasteryGrid({ cells }: { cells: MasteryCell[] }) {
                     <td
                       key={b}
                       className={cn("h-7 w-7 rounded-sm sm:h-9 sm:w-9", styles[level])}
-                      title={`${String(a)} × ${String(b)} = ${String(a * b)}: ${labels[level]}${detail}`}
+                      title={`${String(a)} × ${String(b)}${showProducts ? ` = ${String(a * b)}` : ""}: ${labels[level]}${detail}`}
                       aria-label={`${String(a)} × ${String(b)}: ${labels[level]}`}
                     >
-                      {a * b}
+                      {showProducts ? a * b : ""}
                     </td>
                   );
                 })}

@@ -27,7 +27,10 @@ export interface Round {
   correct: number;
   total: number;
   answered: number;
+  /** All wrong answers in the round. */
   wrong: number;
+  /** Missed questions still waiting to be answered right. */
+  retry: number;
   expires_at: string;
 }
 

@@ -18,6 +18,7 @@ const round: Round = {
   total: 10,
   answered: 0,
   wrong: 0,
+  retry: 0,
   expires_at: "2026-12-21T20:15:00Z",
 };
 
@@ -129,6 +130,41 @@ describe("PracticePage", () => {
     expect(answers[1]?.body).toEqual({ seq: 2, answer: "36" });
   });
 
+  it("counts the missed questions still waiting, not all mistakes", async () => {
+    mockSequence({
+      [statusPath]: [ok(status())],
+      "GET /api/me": [ok({ timezone: "UTC" })],
+      "POST /api/games/multiplication/rounds": [ok(round)],
+      [answerPath]: [
+        ok(result({ correct: false, round: { ...round, seq: 2, prompt: "4 × 9", answered: 1, wrong: 1, retry: 1 } })),
+        ok(result({ round: { ...round, seq: 3, prompt: "7 × 8", answered: 2, correct: 1, wrong: 1, retry: 1 } })),
+        ok(result({ round: { ...round, seq: 4, prompt: "5 × 5", answered: 3, correct: 2, wrong: 1, retry: 0 } })),
+      ],
+    });
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Start a round" }));
+    await userEvent.keyboard("1{Enter}");
+    expect(await screen.findByText("1 to try again")).toBeInTheDocument();
+    await userEvent.keyboard("36{Enter}");
+    await screen.findByLabelText("Answer to 7 × 8");
+    await userEvent.keyboard("56{Enter}");
+    await screen.findByLabelText("Answer to 5 × 5");
+    expect(screen.queryByText(/to try again/)).not.toBeInTheDocument();
+  });
+
+  it("hides the products in the grid while a round is played", async () => {
+    mockSequence({ [statusPath]: [ok({ ...status(), active: round })], "GET /api/me": [ok({ timezone: "UTC" })] });
+    renderPage();
+    await screen.findByLabelText("Answer to 7 × 8");
+    const grid = screen.getByRole("table", { name: "Mastery of the multiplication table" });
+    for (const c of within(grid).getAllByRole("cell")) {
+      expect(c).toHaveTextContent(/^$/);
+      expect(c.getAttribute("title") ?? "").not.toMatch(/=/);
+      expect(c.getAttribute("aria-label") ?? "").not.toMatch(/\d+ × \d+ = /);
+    }
+    expect(within(grid).getByLabelText("7 × 8: Learning")).toBeInTheDocument();
+  });
+
   it("goes back to the start when the round moved on elsewhere", async () => {
     mockSequence({
       [statusPath]: [ok(status())],
@@ -157,6 +193,8 @@ describe("PracticePage", () => {
     renderPage();
     const grid = await screen.findByRole("table", { name: "Mastery of the multiplication table" });
     expect(within(grid).getAllByRole("cell")).toHaveLength(100);
+    // Between rounds the products are shown.
+    expect(within(grid).getByLabelText("7 × 8: Learning")).toHaveTextContent("56");
     expect(within(grid).getByLabelText("7 × 8: Learning")).toBeInTheDocument();
     expect(within(grid).getByLabelText("8 × 7: Learning")).toBeInTheDocument();
     expect(within(grid).getByLabelText("3 × 3: Mastered")).toBeInTheDocument();

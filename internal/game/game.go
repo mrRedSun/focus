@@ -7,6 +7,7 @@ package game
 import (
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -121,7 +122,13 @@ type Round struct {
 	Seq      int `json:"seq"`
 	Answered int `json:"answered"`
 	Wrong    int `json:"wrong"`
+	// Missed holds the indexes of the items answered wrong and not yet
+	// answered right.
+	Missed []int `json:"missed,omitempty"`
 }
+
+// Retry is how many missed questions still wait to be answered right.
+func (r Round) Retry() int { return len(r.Missed) }
 
 // NewRound starts a round over items.
 func NewRound(items []Item) Round {
@@ -189,10 +196,14 @@ func (r *Round) Answer(seq, answer int) (Outcome, error) {
 	rest := r.Queue[1:]
 	if out.Correct {
 		r.Queue = rest
+		r.Missed = slices.DeleteFunc(r.Missed, func(i int) bool { return i == idx })
 		out.Won = r.Done()
 		return out, nil
 	}
 	r.Wrong++
+	if !slices.Contains(r.Missed, idx) {
+		r.Missed = append(r.Missed, idx)
+	}
 	at := min(requeueGap, len(rest))
 	q := make([]int, 0, len(r.Queue))
 	q = append(q, rest[:at]...)
