@@ -32,6 +32,10 @@ export const groupSchema = z
       block_min: z.number({ error: "Enter a number" }).int(),
     }),
     mode: z.enum(["shadow", "enforce"]),
+    reward: z.object({
+      minutes: minutes(1, 30),
+      rounds: z.number({ error: "Enter a number" }).int("Whole rounds").min(0, "0 means no limit").max(50, "At most 50"),
+    }),
   })
   .superRefine((g, ctx) => {
     const { detection: d, quota: q } = g;
@@ -73,10 +77,11 @@ export const emptyGroup: GroupForm = {
   },
   quota: { model: "daily", limit_min: 30, reset_at: "04:00", window_min: 60, block_min: 30 },
   mode: "shadow",
+  reward: { minutes: 3, rounds: 5 },
 };
 
 export function toForm(g: Group): GroupForm {
-  return { name: g.name, domains: g.domains, detection: g.detection, quota: g.quota, mode: g.mode };
+  return { name: g.name, domains: g.domains, detection: g.detection, quota: g.quota, mode: g.mode, reward: g.reward };
 }
 
 /** Drops the fields of the model that is not selected. */

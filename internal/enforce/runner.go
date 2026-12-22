@@ -20,6 +20,7 @@ type Store interface {
 	ListGroups(ctx context.Context) ([]domain.Group, error)
 	ListDevices(ctx context.Context) ([]domain.Device, error)
 	Unblocks(ctx context.Context, at time.Time) ([]domain.Unblock, error)
+	Grants(ctx context.Context, at time.Time) ([]domain.Grant, error)
 	RecordEnforcedBlocks(ctx context.Context, blocks []domain.EnforcedBlock) error
 	EnforcementStatus(ctx context.Context) (domain.EnforcementStatus, error)
 	SaveEnforcementStatus(ctx context.Context, st domain.EnforcementStatus) error
@@ -308,6 +309,10 @@ func (r *Runner) input(ctx context.Context, now time.Time, addrs map[domain.Grou
 	if err != nil {
 		return Input{}, fmt.Errorf("load unblocks: %w", err)
 	}
+	grants, err := r.store.Grants(ctx, now)
+	if err != nil {
+		return Input{}, fmt.Errorf("load grants: %w", err)
+	}
 	in := Input{Now: now, Groups: groups, Addresses: addrs, Refresh: r.settings.Refresh}
 	for _, s := range states {
 		in.States = append(in.States, QuotaState{Person: s.Person, Group: s.Group, State: s.State})
@@ -319,6 +324,9 @@ func (r *Runner) input(ctx context.Context, now time.Time, addrs map[domain.Grou
 	}
 	for _, u := range unblocks {
 		in.Exceptions = append(in.Exceptions, Exception{Person: u.Person, Group: u.Group, Kind: ExceptionUnblock, Start: u.CreatedAt, Until: u.Until})
+	}
+	for _, g := range grants {
+		in.Exceptions = append(in.Exceptions, Exception{Person: g.Person, Group: g.Group, Kind: ExceptionEarned, Start: g.Start, Until: g.Until})
 	}
 	return in, nil
 }

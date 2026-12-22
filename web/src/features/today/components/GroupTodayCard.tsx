@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { deviceName } from "@/features/devices/types";
@@ -21,6 +23,7 @@ interface Props {
 
 export function GroupTodayCard({ group, person, dayStart, dayEnd, timeZone, canUnblock = false }: Props) {
   const e = group.enforcement;
+  const canEarn = e !== null && (e.status === "blocking" || (e.status === "excepted" && e.exception?.kind === "earned"));
   return (
     <Card>
       <CardHeader>
@@ -28,6 +31,7 @@ export function GroupTodayCard({ group, person, dayStart, dayEnd, timeZone, canU
         <CardDescription>
           {formatMinutes(group.charged_min)} charged today
           {group.mode === "shadow" && " · shadow mode"}
+          {group.earned_min > 0 && ` · ${formatMinutes(group.earned_min)} in earned breaks`}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -37,16 +41,24 @@ export function GroupTodayCard({ group, person, dayStart, dayEnd, timeZone, canU
             enforcement={e}
             timeZone={timeZone}
             actions={
-              canUnblock &&
-              e.status !== "excepted" && (
-                <UnblockDialog
-                  personId={person.id}
-                  personName={person.name}
-                  groupId={group.group_id}
-                  groupName={group.name}
-                  until={e.until}
-                  timeZone={timeZone}
-                />
+              (canEarn || (canUnblock && e.exception?.kind !== "unblock")) && (
+                <div className="flex flex-wrap gap-2">
+                  {canEarn && (
+                    <Button asChild size="sm">
+                      <Link to={`/practice?group=${String(group.group_id)}`}>Earn {group.reward.minutes} minutes</Link>
+                    </Button>
+                  )}
+                  {canUnblock && e.exception?.kind !== "unblock" && (
+                    <UnblockDialog
+                      personId={person.id}
+                      personName={person.name}
+                      groupId={group.group_id}
+                      groupName={group.name}
+                      until={e.until}
+                      timeZone={timeZone}
+                    />
+                  )}
+                </div>
               )
             }
           />

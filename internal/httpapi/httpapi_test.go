@@ -17,6 +17,7 @@ import (
 	"github.com/mrRedSun/focus/internal/catalogue"
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/enforce"
+	"github.com/mrRedSun/focus/internal/game"
 	"github.com/mrRedSun/focus/internal/ledger"
 	"github.com/mrRedSun/focus/internal/service"
 	"github.com/mrRedSun/focus/internal/store"
@@ -73,6 +74,8 @@ func newHandlerWith(t *testing.T, admins []string) (http.Handler, *store.Store) 
 		Dashboard:   service.NewDashboard(s, led, time.UTC, now).WithEnforcement(runner),
 		Status:      service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true, BlockMinSightings: 3}, now).WithEnforcement(runner),
 		Enforcement: service.NewEnforcement(s, led, runner, slog.New(slog.NewTextHandler(io.Discard, nil)), now),
+		Games: service.NewGames(s, led, runner, []game.Game{game.NewMultiplication()}, time.UTC,
+			slog.New(slog.NewTextHandler(io.Discard, nil)), now, 7),
 	}
 	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>ui</html>") })
 	return New(svc, Options{TrustedProxies: trusted, AdminUsers: admins, Timezone: "UTC", UI: ui}), s
@@ -523,5 +526,54 @@ func TestOnlyAdminsChangeThings(t *testing.T) {
 	}
 	if w, _ := do(t, h, req{method: "POST", path: "/api/people", body: `{"name":"Kim"}`, headers: admin}); w.Code != 201 {
 		t.Fatalf("admin create = %d", w.Code)
+	}
+}
+
+func TestGameEndpoints(t *testing.T) {
+	h, s := newHandlerWith(t, []string{"owner"})
+	ctx := context.Background()
+	p, _ := s.CreatePerson(ctx, "Sam", t0)
+	viewer := map[string]string{"Remote-User": "sam"} // not an admin: may still play
+	w, st := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games/multiplication?person=%d&group=1", p.ID), headers: viewer})
+	el := st["eligibility"].(map[string]any)
+	if w.Code != 200 || el["rewardable"] != false || el["reason"] != "shadow" || len(st["mastery"].([]any)) != 55 || st["active"] != nil {
+		t.Fatalf("status = %d %v", w.Code, st)
+	}
+	w, round := do(t, h, req{method: "POST", path: "/api/games/multiplication/rounds", body: fmt.Sprintf(`{"person_id":%d,"group_id":1}`, p.ID), headers: viewer})
+	if w.Code != 200 || round["rewarded"] != false || round["seq"] != 1.0 || round["prompt"] == "" {
+		t.Fatalf("start = %d %v", w.Code, round)
+	}
+	if strings.Contains(w.Body.String(), `"answer"`) || strings.Contains(w.Body.String(), "items") {
+		t.Fatalf("the round leaks its answers: %s", w.Body)
+	}
+	id := round["id"].(string)
+	path := "/api/games/rounds/" + id + "/answers"
+	if w, _ := do(t, h, req{method: "POST", path: path, body: `{"seq":1,"answer":"x"}`, headers: viewer}); w.Code != 400 {
+		t.Fatalf("garbage = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: path, body: `{"seq":5,"answer":"12"}`, headers: viewer}); w.Code != 409 {
+		t.Fatalf("stale = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: path, body: `{"seq":1,"answer":"12","won":true}`, headers: viewer}); w.Code != 400 {
+		t.Fatalf("a client-claimed win = %d", w.Code)
+	}
+	w, res := do(t, h, req{method: "POST", path: path, body: `{"seq":1,"answer":"0"}`, headers: viewer})
+	if w.Code != 200 || res["correct"] != false || res["expected"].(float64) < 9 || res["won"] != false ||
+		res["round"].(map[string]any)["retry"] != 1.0 {
+		t.Fatalf("wrong answer = %d %v", w.Code, res)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: "/api/games/rounds/nope/answers", body: `{"seq":1,"answer":"1"}`, headers: viewer}); w.Code != 404 {
+		t.Fatalf("bad id = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: "/api/games/rounds/" + id + "/abandon", body: `{}`, headers: viewer}); w.Code != 200 {
+		t.Fatalf("abandon = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "GET", path: "/api/games/chess?person=1"}); w.Code != 404 {
+		t.Fatalf("unknown game = %d", w.Code)
+	}
+	w, today := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/today?person=%d", p.ID)})
+	g := today["groups"].([]any)[0].(map[string]any)
+	if w.Code != 200 || g["earned_min"] != 0.0 || g["reward"].(map[string]any)["minutes"] != 3.0 {
+		t.Fatalf("today = %d %v", w.Code, g)
 	}
 }

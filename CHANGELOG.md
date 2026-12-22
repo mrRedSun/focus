@@ -24,6 +24,15 @@ All notable changes to this project are documented here. The format follows
   "Unblock for today" with a confirmation; unblocks are logged. History
   shows router-confirmed blocks next to would-be blocks; the Collector page
   shows the latest apply.
+- Earn minutes: a blocked card offers "Earn 3 minutes", a 10-question
+  multiplication round (3×3 to 12×12, keypad and keyboard, no timer; missed
+  questions come back). The server picks the questions (favouring facts
+  often wrong or slow, per person, commuted pairs together), checks every
+  answer and decides the win; one round at a time, rounds expire, replays
+  are refused. A rewarded win lifts the block for the group's reward
+  minutes (default 3, at most the rewarded rounds per day, default 5) as an
+  exception, never past the reset, with a countdown on the card. The
+  Practice page shows a mastery grid.
 - `proxy.admin_users`: only these dashboard users may change people,
   devices, groups and blocks (empty keeps today's behaviour, with a warning).
 

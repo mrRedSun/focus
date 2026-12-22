@@ -20,6 +20,8 @@ type groupTodayDTO struct {
 	Name        string                 `json:"name"`
 	Mode        domain.EnforcementMode `json:"mode"`
 	Enforcement *enforcementDTO        `json:"enforcement"`
+	Reward      rewardDTO              `json:"reward"`
+	EarnedMin   int                    `json:"earned_min"`
 	ChargedMin  int                    `json:"charged_min"`
 	Charged     []spanDTO              `json:"charged"`
 	Quota       quotaStateDTO          `json:"quota"`
@@ -44,6 +46,7 @@ func toToday(t service.Today) todayDTO {
 	for _, g := range t.Groups {
 		gd := groupTodayDTO{
 			GroupID: g.Group.ID, Name: g.Group.Name, Mode: g.Group.Mode, Enforcement: toEnforcement(g.Enforcement, g.Status),
+			Reward: rewardDTO(g.Group.Reward), EarnedMin: g.EarnedMin,
 			ChargedMin: g.ChargedMin, Charged: toSpans(g.Charged),
 			Quota: toQuotaState(g.Quota), Blocks: []blockDTO{}, Devices: []deviceTodayDTO{},
 		}

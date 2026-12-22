@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 
 const nav = [
   { to: "/", label: "Today" },
+  { to: "/practice", label: "Practice" },
   { to: "/history", label: "History" },
   { to: "/devices", label: "Devices" },
   { to: "/groups", label: "Groups" },

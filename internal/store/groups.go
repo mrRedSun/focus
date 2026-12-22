@@ -10,13 +10,14 @@ import (
 )
 
 const groupColumns = `id, name, active_bytes_per_min, audio_max_bytes_per_min, exempt_marker_window_min,
-	foreground_window_min, gap_bridge_min, quota_model, limit_min, reset_at_min, window_min, block_min, mode`
+	foreground_window_min, gap_bridge_min, quota_model, limit_min, reset_at_min, window_min, block_min, mode, reward_min, reward_rounds`
 
 func scanGroup(sc scanner) (domain.Group, error) {
 	var g domain.Group
 	err := sc.Scan(&g.ID, &g.Name, &g.Detection.ActiveBytesPerMin, &g.Detection.AudioMaxBytesPerMin,
 		&g.Detection.ExemptMarkerWindowMin, &g.Detection.ForegroundWindowMin, &g.Detection.GapBridgeMin,
-		&g.Quota.Model, &g.Quota.LimitMin, &g.Quota.ResetAt, &g.Quota.WindowMin, &g.Quota.BlockMin, &g.Mode)
+		&g.Quota.Model, &g.Quota.LimitMin, &g.Quota.ResetAt, &g.Quota.WindowMin, &g.Quota.BlockMin, &g.Mode,
+		&g.Reward.Minutes, &g.Reward.Rounds)
 	return g, err
 }
 
@@ -78,8 +79,9 @@ func (s *Store) CreateGroup(ctx context.Context, g domain.Group, at time.Time) (
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
 			INSERT INTO groups (name, active_bytes_per_min, audio_max_bytes_per_min, exempt_marker_window_min,
-				foreground_window_min, gap_bridge_min, quota_model, limit_min, reset_at_min, window_min, block_min, mode, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, groupArgs(g, at)...).Scan(&g.ID)
+				foreground_window_min, gap_bridge_min, quota_model, limit_min, reset_at_min, window_min, block_min, mode,
+				reward_min, reward_rounds, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, groupArgs(g, at)...).Scan(&g.ID)
 		if err != nil {
 			return groupConflict(err, g)
 		}
@@ -95,7 +97,8 @@ func (s *Store) UpdateGroup(ctx context.Context, g domain.Group, at time.Time) e
 		res, err := tx.ExecContext(ctx, `
 			UPDATE groups SET name = ?, active_bytes_per_min = ?, audio_max_bytes_per_min = ?,
 				exempt_marker_window_min = ?, foreground_window_min = ?, gap_bridge_min = ?, quota_model = ?,
-				limit_min = ?, reset_at_min = ?, window_min = ?, block_min = ?, mode = ?, updated_at = ?
+				limit_min = ?, reset_at_min = ?, window_min = ?, block_min = ?, mode = ?,
+				reward_min = ?, reward_rounds = ?, updated_at = ?
 			WHERE id = ?`, args...)
 		if err != nil {
 			return groupConflict(err, g)
@@ -125,7 +128,16 @@ func (s *Store) SeedGroups(ctx context.Context, groups []domain.Group, at time.T
 func groupArgs(g domain.Group, at time.Time) []any {
 	return []any{g.Name, g.Detection.ActiveBytesPerMin, g.Detection.AudioMaxBytesPerMin,
 		g.Detection.ExemptMarkerWindowMin, g.Detection.ForegroundWindowMin, g.Detection.GapBridgeMin,
-		g.Quota.Model, g.Quota.LimitMin, int(g.Quota.ResetAt), g.Quota.WindowMin, g.Quota.BlockMin, mode(g.Mode), at.Unix()}
+		g.Quota.Model, g.Quota.LimitMin, int(g.Quota.ResetAt), g.Quota.WindowMin, g.Quota.BlockMin, mode(g.Mode),
+		reward(g.Reward).Minutes, reward(g.Reward).Rounds, at.Unix()}
+}
+
+// reward stores a zero reward as the default.
+func reward(r domain.Reward) domain.Reward {
+	if r == (domain.Reward{}) {
+		return domain.DefaultReward
+	}
+	return r
 }
 
 // mode stores a zero mode as shadow.

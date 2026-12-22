@@ -17,6 +17,7 @@ const reddit: Group = {
   },
   quota: { model: "rolling", limit_min: 20, reset_at: "", window_min: 120, block_min: 30 },
   mode: "shadow",
+  reward: { minutes: 3, rounds: 5 },
 };
 
 describe("GroupEditor", () => {
@@ -62,6 +63,17 @@ describe("GroupEditor", () => {
     await waitFor(() => {
       expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({ mode: "enforce" });
     });
+  });
+
+  it("checks the reward settings", async () => {
+    const calls = mockApi({});
+    renderWithProviders(<GroupEditor group={reddit} onSaved={vi.fn()} />);
+    const minutes = screen.getByLabelText("Minutes per won round");
+    await userEvent.clear(minutes);
+    await userEvent.type(minutes, "45");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("At most 30")).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
   });
 
   it("starts new groups in shadow mode", () => {

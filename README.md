@@ -9,7 +9,8 @@ their devices, and compares that with a daily or rolling quota.
 measures and shows what it *would* block. A group switched to **enforce**
 on the Groups page is blocked on the router for the person's devices once
 their quota is used (exact addresses of the group only, never a whole CDN),
-with "Unblock for today" on the Today page. The approved design is
+with "Unblock for today" on the Today page, and a multiplication round on
+the Practice page that earns a few minutes of break. The approved design is
 [docs/DESIGN.md](docs/DESIGN.md), including the decisions taken while
 building each phase.
 

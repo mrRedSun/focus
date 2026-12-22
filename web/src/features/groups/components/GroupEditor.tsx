@@ -20,7 +20,7 @@ interface Props {
   onSaved: (g: Group) => void;
 }
 
-const serverFields = ["name", "mode", "quota.limit_min", "quota.reset_at", "quota.window_min", "quota.block_min",
+const serverFields = ["name", "mode", "reward.minutes", "reward.rounds", "quota.limit_min", "quota.reset_at", "quota.window_min", "quota.block_min",
   "detection.active_bytes_per_min", "detection.audio_max_bytes_per_min", "detection.exempt_marker_window_min",
   "detection.foreground_window_min", "detection.gap_bridge_min"] as const;
 

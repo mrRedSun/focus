@@ -8,6 +8,7 @@ export const router = createBrowserRouter([
     element: <AppShell />,
     children: [
       { index: true, lazy: async () => ({ Component: (await import("@/features/today/TodayPage")).TodayPage }) },
+      { path: "practice", lazy: async () => ({ Component: (await import("@/features/practice/PracticePage")).PracticePage }) },
       { path: "history", lazy: async () => ({ Component: (await import("@/features/history/HistoryPage")).HistoryPage }) },
       { path: "devices", lazy: async () => ({ Component: (await import("@/features/devices/DevicesPage")).DevicesPage }) },
       { path: "groups", lazy: async () => ({ Component: (await import("@/features/groups/GroupsPage")).GroupsPage }) },

@@ -30,6 +30,13 @@ export interface Group {
   detection: Detection;
   quota: Quota;
   mode: EnforcementMode;
+  /** What a won practice round earns during a block; rounds 0 = no daily limit. */
+  reward: Reward;
+}
+
+export interface Reward {
+  minutes: number;
+  rounds: number;
 }
 
 export type GroupInput = Omit<Group, "id">;
