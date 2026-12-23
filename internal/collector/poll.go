@@ -225,6 +225,15 @@ func resolveDevice(ip netip.Addr, wireGuard []netip.Prefix, neighbors netdata.Ne
 	return domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: n.MAC}, n.Hostname, true
 }
 
+// wifiDevice is resolveDevice for LAN devices in the client networks only.
+func wifiDevice(ip netip.Addr, s Settings, neighbors netdata.Neighbors) (domain.DeviceKey, bool) {
+	if !netdata.InNets(s.ClientNets, ip) {
+		return domain.DeviceKey{}, false
+	}
+	key, _, ok := resolveDevice(ip, s.WireGuardNets, neighbors)
+	return key, ok && key.Kind == domain.DeviceWiFi
+}
+
 // result resolves devices and returns the sightings and usage deltas.
 // Clients that cannot be resolved are counted as unresolved and dropped.
 func (p *pollState) result(now time.Time) ([]domain.DeviceSighting, []domain.UsageDelta) {

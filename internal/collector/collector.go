@@ -18,6 +18,7 @@ import (
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/flows"
 	"github.com/mrRedSun/focus/internal/netdata"
+	"github.com/mrRedSun/focus/internal/presence"
 	"github.com/mrRedSun/focus/internal/router"
 	"github.com/mrRedSun/focus/internal/store"
 )
@@ -94,6 +95,8 @@ type Collector struct {
 	shared  *attribution.SharedTable
 	flows   *flows.Tracker[attribution.Result]
 	pending *pendingFlows
+	// tracker follows which Wi-Fi devices send something.
+	tracker *presence.Tracker
 	// backfilled is the bytes charged late since the collector started.
 	backfilled int64
 	// sharedBytes is the strong bytes attributed through the shared table
@@ -121,6 +124,7 @@ type Collector struct {
 	// polled is set once there was one.
 	blockable map[domain.GroupID][]netip.Addr
 	polled    bool
+	presence  presence.Snapshot
 }
 
 // New returns a collector.
@@ -133,6 +137,7 @@ func New(link router.Link, s Store, ledger Recomputer, settings Settings, log *s
 		// in one burst.
 		flows:   flows.New[attribution.Result](3 * settings.PollInterval),
 		pending: newPendingFlows(settings.BackfillWindow, settings.BackfillMaxFlows),
+		tracker: presence.New(3 * settings.PollInterval),
 	}
 }
 
@@ -163,6 +168,14 @@ func (c *Collector) Blockable() (map[domain.GroupID][]netip.Addr, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.blockable, c.polled
+}
+
+// Presence returns which Wi-Fi devices of the client networks were on the
+// network as of the latest successful poll.
+func (c *Collector) Presence() presence.Snapshot {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.presence
 }
 
 // ErrNoSnapshot is returned by ResolveDevice before the first snapshot.
@@ -210,6 +223,9 @@ func (c *Collector) Poll(ctx context.Context) error {
 	p.ingestQuerylog(read.Lines, c.attr, c.shared)
 	conntrack, cres := netdata.ParseConntrack(snap.Conntrack)
 	update := p.ingestFlows(conntrack, snap.Now, c.flows, c.attr, fallback, c.pending)
+	present := c.tracker.Update(snap.Now, conntrack, func(ip netip.Addr) (domain.DeviceKey, bool) {
+		return wifiDevice(ip, c.settings, neighbors)
+	})
 	c.attr.Prune(snap.Now)
 	c.shared.Prune(snap.Now)
 	c.backfilled += p.backfilled
@@ -244,7 +260,7 @@ func (c *Collector) Poll(ctx context.Context) error {
 	c.prune(ctx, now)
 	blockable := c.shared.Blockable(snap.Now, c.settings.BlockMinSightings, c.settings.BlockMaxAddresses)
 	c.mu.Lock()
-	c.blockable, c.polled = blockable, true
+	c.blockable, c.polled, c.presence = blockable, true, present
 	c.mu.Unlock()
 	if c.onPoll != nil {
 		c.onPoll()
