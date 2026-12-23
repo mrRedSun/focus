@@ -12,7 +12,8 @@ their quota is used (exact addresses of the group only, never a whole CDN),
 and a multiplication round that earns a few minutes of break: on the Today
 page that is the only way to lift a block. The approved design is
 [docs/DESIGN.md](docs/DESIGN.md), including the decisions taken while
-building each phase.
+building each phase. The dashboard's **About** page explains the same in plain
+words and pictures, with the current settings.
 
 ## How it works
 
