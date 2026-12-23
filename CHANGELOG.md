@@ -22,6 +22,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A device that comes back with a new private Wi-Fi address is recognised
+  and assigned to its owner by itself. focus asks assigned devices, and
+  unassigned ones that use a group, for the name they announce (unicast mDNS)
+  and matches a distinctive name once the old address has been silent for 10
+  minutes; when in doubt the device stays unassigned. The Devices page says
+  what a device was recognised as and has a "Not this device" button, which
+  undoes it and rules it out for that address. A device a person unassigned
+  is never assigned automatically. `recognition.enabled: false`
+  (`FOCUS_RECOGNITION`) turns it off. Migration 0010 adds the columns, so
+  rolling back to an earlier build needs the database backup taken before
+  the upgrade.
+- The Devices page shows the name a device announces when it has no label or
+  hostname. The name and model are also kept for unassigned devices; ignoring
+  a device erases them.
 - Enforcement (phase 3). Per group mode `shadow` (default; existing groups
   are migrated to it) or `enforce`, on the Groups page. An enforced group's
   block is applied on the router for the person's assigned devices until the

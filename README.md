@@ -65,10 +65,26 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
    `rolling` (limit within a window, fixed block, window restarts when the
    block ends). In shadow mode the result is recorded as a *would-be block*.
 
+**Recognising devices.** A phone or laptop that switches to a new private
+Wi-Fi address looks like a new device, so nothing would be counted or
+blocked. focus asks devices on the network for the name they announce (one
+unicast mDNS question; Apple devices answer, many others do not) and assigns
+an unassigned device to a person by itself when it has a private address and
+the distinctive name of one of that person's devices, and that device has
+been silent for 10 minutes. Anything doubtful stays unassigned: default
+names such as "iPhone", another model, the same name on several people's
+devices. The Devices page shows such a device as recognised, with a "Not
+this device" button that undoes it for good. The rules are in
+[docs/DESIGN.md](docs/DESIGN.md#recognising-a-device-with-a-new-address);
+`recognition.enabled: false` turns it all off.
+
 **Privacy.** Per-minute usage is stored only for devices assigned to a
 person, from the moment they are assigned. Unassigned devices keep only
-their identity, last sighting and the last time they used each group (for
-the Devices page and claiming); ignored devices keep only their identity.
+their identity, the name and model they announce, last sighting and the last
+time they used each group (for the Devices page, claiming and recognising);
+ignored devices keep only their identity, are never asked for a name, and
+lose the one they gave. Which devices sent something in the last 10 minutes
+is known in memory only.
 The shared address table stores address → group facts only (when an address
 answered which group's names, how often), never which device looked it up.
 For addresses with a group sighting it also keeps the registrable domains
@@ -90,6 +106,9 @@ catalogue change.
 | `internal/router`, `…/sshlink`, `…/routertest` | Link interface, frame and cursor parsing, SSH implementation, fake |
 | `internal/netdata`, `internal/querylog` | Parsers for leases, ARP, conntrack, query log + DNS answers |
 | `internal/catalogue`, `attribution`, `flows`, `activity`, `accounting`, `quota` | Pure detection logic, table-tested |
+| `internal/mdns` | Asks one device for its name and model (unicast mDNS) |
+| `internal/presence` | Which devices sent something in the last 10 minutes |
+| `internal/recognise` | When to ask devices, and the rules that recognise one after its address changed |
 | `internal/collector` | Poll loop: snapshot → attribution → raw minutes |
 | `internal/ledger` | Recomputes activity, charged minutes and would-be blocks (live and replay) |
 | `internal/store` | SQLite (modernc.org/sqlite), migrations, repositories |
@@ -143,6 +162,7 @@ message naming the field.
 | `attribution.shared_min_sightings` | `FOCUS_SHARED_MIN_SIGHTINGS` | `2` | 1 to 1000 strong sightings before an address is used |
 | `attribution.shared_max_entries` | `FOCUS_SHARED_MAX_ENTRIES` | `200000` | 1000 to 2 000 000 addresses; drops are on the Collector page |
 | `enforcement.min_sightings` | `FOCUS_BLOCK_MIN_SIGHTINGS` | `3` | 1 to 1000 strong-name answers (co-hosted ones do not count) an address needs in the shared table, with nothing else, before it may be blocked |
+| `recognition.enabled` | `FOCUS_RECOGNITION` | `true` | Ask Wi-Fi devices for their name and recognise one that came back with a new private address. Needs UDP from the container to port 5353 of the devices; no answer is normal |
 | `notifier.url` | `FOCUS_NOTIFIER_URL` | empty | Reserved for warnings; unused |
 | (flag `-config`) | `FOCUS_CONFIG` | none | Path of the YAML file |
 
@@ -321,9 +341,13 @@ From the design, not solved:
 - Bytes waiting for a late DNS answer live in memory; a restart loses them
   (nothing is double counted). Bytes older than `backfill_window` when the
   answer arrives are not counted.
+- A device with a rotated private Wi-Fi address is recognised only if it
+  answers mDNS, before and after the change, with a distinctive name; else
+  claim it. Until it is recognised (at least 10 minutes after its old address
+  went silent) its usage is not counted.
 - Blocking reaches only addresses exclusive to the group: a service reached
-  through shared CDN or front-end addresses, a rotated private MAC (a new,
-  unassigned device), IPv6, and traffic that never crosses the router (mobile
+  through shared CDN or front-end addresses, a device with a new address that
+  is not recognised, IPv6, and traffic that never crosses the router (mobile
   data, a full-tunnel VPN) are not blocked. See DESIGN, "Known bypasses".
 
 Residual risks: the dashboard trusts the proxy's identity completely (without
