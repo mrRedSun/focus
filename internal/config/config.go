@@ -61,6 +61,9 @@ type Config struct {
 	// BlockMinSightings is the strong sightings an address needs in the
 	// shared table before it may be blocked (enforcement.min_sightings).
 	BlockMinSightings int
+	// Recognition asks Wi-Fi devices for their name and assigns a device that
+	// came back with a new private address to its owner.
+	Recognition bool
 	// NotifierURL is reserved for warnings in phase 3; unused in shadow mode.
 	NotifierURL string
 }
@@ -125,6 +128,9 @@ type file struct {
 	Enforcement struct {
 		MinSightings int `yaml:"min_sightings"`
 	} `yaml:"enforcement"`
+	Recognition struct {
+		Enabled bool `yaml:"enabled"`
+	} `yaml:"recognition"`
 	Notifier struct {
 		URL string `yaml:"url"`
 	} `yaml:"notifier"`
@@ -147,6 +153,7 @@ func defaults() file {
 	f.Attribution.SharedMinSight = 2
 	f.Attribution.SharedMaxEntries = 200_000
 	f.Enforcement.MinSightings = 3
+	f.Recognition.Enabled = true
 	return f
 }
 
@@ -227,12 +234,18 @@ func applyEnv(f *file, getenv func(string) string) error {
 			*dst = n
 		}
 	}
-	if v := getenv("FOCUS_SHARED_FALLBACK"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return fmt.Errorf("FOCUS_SHARED_FALLBACK: %q is not true or false", v)
+	bools := map[string]*bool{
+		"FOCUS_SHARED_FALLBACK": &f.Attribution.SharedFallback,
+		"FOCUS_RECOGNITION":     &f.Recognition.Enabled,
+	}
+	for name, dst := range bools {
+		if v := getenv(name); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return fmt.Errorf("%s: %q is not true or false", name, v)
+			}
+			*dst = b
 		}
-		f.Attribution.SharedFallback = b
 	}
 	return nil
 }
@@ -252,7 +265,7 @@ func (f file) validate() (Config, error) {
 	bad := func(field, format string, args ...any) {
 		problems = append(problems, field+": "+fmt.Sprintf(format, args...))
 	}
-	c := Config{Listen: f.Listen, Database: f.Database, NotifierURL: f.Notifier.URL}
+	c := Config{Listen: f.Listen, Database: f.Database, Recognition: f.Recognition.Enabled, NotifierURL: f.Notifier.URL}
 	if c.Listen == "" {
 		bad("listen", "required")
 	}

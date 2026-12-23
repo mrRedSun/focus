@@ -19,6 +19,8 @@ import (
 	"github.com/mrRedSun/focus/internal/game"
 	"github.com/mrRedSun/focus/internal/httpapi"
 	"github.com/mrRedSun/focus/internal/ledger"
+	"github.com/mrRedSun/focus/internal/mdns"
+	"github.com/mrRedSun/focus/internal/recognise"
 	"github.com/mrRedSun/focus/internal/router/sshlink"
 	"github.com/mrRedSun/focus/internal/service"
 	"github.com/mrRedSun/focus/internal/store"
@@ -80,9 +82,15 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Refresh:  enforce.RefreshFor(cfg.PollInterval),
 		Interval: cfg.PollInterval,
 	}, log.With("component", "enforcement"), now)
-	col.OnPoll(runner.Kick)
 	devices := service.NewDevices(st, col, cfg.ClientNets, now)
 	devices.OnChange(runner.Kick)
+	recogniser := recognise.NewRunner(st, devices, mdns.NewProber(), col, log.With("component", "recognition"))
+	col.OnPoll(func() {
+		runner.Kick()
+		if cfg.Recognition {
+			recogniser.Kick()
+		}
+	})
 	groups := service.NewGroups(st, now)
 	groups.OnChange(runner.Kick)
 	handler := httpapi.New(httpapi.Services{
@@ -119,15 +127,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	log.Info("focus started", "version", version, "listen", ln.Addr().String(), "poll_interval", cfg.PollInterval.String())
 
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		col.Run(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		runner.Run(ctx)
-	}()
+	wg.Go(func() { col.Run(ctx) })
+	wg.Go(func() { runner.Run(ctx) })
+	wg.Go(func() { recogniser.Run(ctx) }) // idle unless recognition is on
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
@@ -142,6 +144,6 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
-	wg.Wait() // the collector and the runner stop when ctx is done
+	wg.Wait() // the collector and the runners stop when ctx is done
 	return err
 }
