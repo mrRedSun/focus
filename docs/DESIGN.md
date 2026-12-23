@@ -245,8 +245,8 @@ Per group (with an optional per-person override later):
   the group is blocked for `block_min`. When the block ends, the minutes
   that caused it no longer count (the window restarts at the block's end) so
   the person does not get re-blocked immediately.
-- Warnings through the server notifier at configurable thresholds (default
-  5 min left and when a block starts).
+- Planned, not built yet: warnings through the server notifier at
+  configurable thresholds (default 5 min left and when a block starts).
 
 ## Enforcement
 

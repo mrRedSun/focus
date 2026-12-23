@@ -47,8 +47,8 @@ export function MinutesSection() {
             <p>
               The example uses a threshold of {formatBytes(exampleRules.active_bytes_per_min)}, an audio band up to{" "}
               {formatBytes(exampleRules.audio_max_bytes_per_min)} and gaps of up to {exampleRules.gap_bridge_min} minutes.
-              At 20:01 both devices are active, and it is one minute. The gap at 20:02 is filled. The gap from 20:05 is too
-              long. From 20:08 the phone plays music. At 20:11 the data is above the audio band, so it is video and counts.
+              At 20:01 both devices are active, and it is one minute. The gap at 20:02 and 20:03 is filled. The gap from
+              20:05 is too long. From 20:08 the phone plays music. At 20:11 the data is above the audio band, so it is video and counts.
             </p>
             <p>
               The Today page calls these minutes charged. focus measures data, not attention. If a page is open but loads

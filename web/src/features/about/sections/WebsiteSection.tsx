@@ -95,8 +95,8 @@ export function WebsiteSection() {
               </li>
             </ol>
             <p>
-              Sometimes the same address also answers a name that is not one of the group's strong names. Then focus cannot
-              tell which website the data belongs to. The address is ambiguous, and its data is not counted.
+              Sometimes the same address also belongs to a name of another website. Then focus cannot tell which website the
+              data belongs to. The address is ambiguous, and its data is not counted.
             </p>
             <p>
               Many websites share the servers of a CDN, a company that delivers their files. focus never takes a whole CDN

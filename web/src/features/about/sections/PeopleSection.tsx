@@ -95,7 +95,7 @@ export function PeopleSection() {
             <p>
               If it is wrong, press "Not this device" on the <PageLink to="/devices">Devices</PageLink> page. focus takes the
               owner away, deletes the per-minute data it stored for this device, and never assigns this address by itself
-              again.
+              again. Minutes that were counted for you more than an hour ago stay.
             </p>
           </>
         }

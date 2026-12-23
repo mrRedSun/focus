@@ -101,7 +101,7 @@ catalogue change.
 
 | Path | Role |
 | --- | --- |
-| `router/focus-agent` | BusyBox `ash` agent (read-only `snapshot` command) and its tests |
+| `router/focus-agent` | BusyBox `ash` agent (`snapshot` only reads; `apply` sets the blocks) and its tests |
 | `cmd/focus` | `serve`, `replay`, `healthcheck`, `version` |
 | `internal/domain` | Core types (minutes, groups, quotas, devices) and typed errors |
 | `internal/router`, `…/sshlink`, `…/routertest` | Link interface, frame and cursor parsing, SSH implementation, fake |
