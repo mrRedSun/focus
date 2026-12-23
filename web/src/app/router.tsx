@@ -13,6 +13,7 @@ export const router = createBrowserRouter([
       { path: "devices", lazy: async () => ({ Component: (await import("@/features/devices/DevicesPage")).DevicesPage }) },
       { path: "groups", lazy: async () => ({ Component: (await import("@/features/groups/GroupsPage")).GroupsPage }) },
       { path: "collector", lazy: async () => ({ Component: (await import("@/features/collector/CollectorPage")).CollectorPage }) },
+      { path: "about", lazy: async () => ({ Component: (await import("@/features/about/AboutPage")).AboutPage }) },
       { path: "*", element: <NotFound /> },
     ],
   },
