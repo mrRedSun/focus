@@ -12,7 +12,8 @@ their quota is used (exact addresses of the group only, never a whole CDN),
 and a multiplication round that earns a few minutes of break: on the Today
 page that is the only way to lift a block. The approved design is
 [docs/DESIGN.md](docs/DESIGN.md), including the decisions taken while
-building each phase.
+building each phase. The dashboard's **About** page explains the same in plain
+words and pictures, with the current settings.
 
 ## How it works
 
@@ -100,7 +101,7 @@ catalogue change.
 
 | Path | Role |
 | --- | --- |
-| `router/focus-agent` | BusyBox `ash` agent (read-only `snapshot` command) and its tests |
+| `router/focus-agent` | BusyBox `ash` agent (`snapshot` only reads; `apply` sets the blocks) and its tests |
 | `cmd/focus` | `serve`, `replay`, `healthcheck`, `version` |
 | `internal/domain` | Core types (minutes, groups, quotas, devices) and typed errors |
 | `internal/router`, `…/sshlink`, `…/routertest` | Link interface, frame and cursor parsing, SSH implementation, fake |

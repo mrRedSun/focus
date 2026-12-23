@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { PersonSelect } from "@/features/people/PersonSelect";
 import { cn } from "@/lib/utils";
 
@@ -9,17 +9,24 @@ const nav = [
   { to: "/devices", label: "Devices" },
   { to: "/groups", label: "Groups" },
   { to: "/collector", label: "Collector" },
+  { to: "/about", label: "About" },
 ];
 
+/** Pages that use wide screens; the header follows so both keep the same left edge. */
+const widePages = ["/about"];
+
 export function AppShell() {
+  const { pathname } = useLocation();
+  const wide = widePages.includes(pathname.replace(/\/+$/, ""));
+  const width = wide ? "max-w-[107.5rem] min-[140rem]:max-w-[140rem]" : "max-w-5xl";
   return (
     <div className="min-h-svh">
       <header className="sticky top-0 z-10 border-b bg-background/95 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
+        <div className={cn("mx-auto flex items-center justify-between gap-3 px-4 py-3", width)}>
           <span className="font-semibold tracking-tight">focus</span>
           <PersonSelect />
         </div>
-        <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-2 pb-2" aria-label="Main">
+        <nav className={cn("mx-auto flex gap-1 overflow-x-auto px-2 pb-2", width)} aria-label="Main">
           {nav.map((item) => (
             <NavLink
               key={item.to}
@@ -37,7 +44,7 @@ export function AppShell() {
           ))}
         </nav>
       </header>
-      <main className="mx-auto max-w-5xl px-4 py-6">
+      <main className={cn("mx-auto px-4 py-6", width)}>
         <Outlet />
       </main>
     </div>

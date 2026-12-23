@@ -4,15 +4,8 @@ import { FieldError } from "@/components/form/FieldError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { domainClasses } from "../domain-classes";
 import type { GroupForm } from "../schema";
-import type { DomainClass } from "../types";
-
-const classes: { value: DomainClass; label: string }[] = [
-  { value: "strong", label: "Strong (bytes count)" },
-  { value: "shared", label: "Shared (presence only)" },
-  { value: "exempt_marker", label: "Exempt marker" },
-  { value: "cohosted", label: "Co-hosted (teaches addresses)" },
-];
 
 export function DomainsFields({ form }: { form: UseFormReturn<GroupForm> }) {
   const { fields, append, remove } = useFieldArray({ control: form.control, name: "domains" });
@@ -41,7 +34,7 @@ export function DomainsFields({ form }: { form: UseFormReturn<GroupForm> }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {classes.map((c) => (
+                  {domainClasses.map((c) => (
                     <SelectItem key={c.value} value={c.value}>
                       {c.label}
                     </SelectItem>

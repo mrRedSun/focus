@@ -22,6 +22,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- An About page in the dashboard explains how focus works: the path from a
+  device to a counted minute, which server is which website, what counts as a
+  minute, who is who, blocking, and what to check when something is not
+  counted. It shows the current groups, thresholds, devices and known
+  addresses. Its sections can be linked (`/about#blocking`).
 - A device that comes back with a new private Wi-Fi address is recognised
   and assigned to its owner by itself. focus asks assigned devices, and
   unassigned ones that use a group, for the name they announce (unicast mDNS)
