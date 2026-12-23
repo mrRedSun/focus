@@ -81,6 +81,14 @@
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
+
+  /* A dot that travels along an SVG path with pathLength=100 (About page). */
+  --animate-packet: packet 3s linear infinite;
+  @keyframes packet {
+    to {
+      stroke-dashoffset: -100;
+    }
+  }
 }
 
 @layer base {
