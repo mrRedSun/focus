@@ -66,7 +66,37 @@ type Device struct {
 	// stored from then on (zero when unassigned or assigned before
 	// assignment times were recorded).
 	AssignedAt time.Time
+	// LearnedName and LearnedModel are what the device last said about
+	// itself (see package mdns); empty when it never answered.
+	LearnedName  string
+	LearnedModel string
+	// Recognised is set while the device is assigned because it was
+	// recognised as another one, not by a person.
+	Recognised *Recognition
+	// AutoAssign says whether it may be recognised.
+	AutoAssign AutoAssign
 }
+
+// Recognition is an automatic assignment.
+type Recognition struct {
+	// From is the assigned device it was recognised as.
+	From DeviceID
+	At   time.Time
+}
+
+// AutoAssign is what a person's edits allow the automatic recognition to do
+// with a device.
+type AutoAssign string
+
+const (
+	// AutoAssignAllowed: nobody decided anything about the device.
+	AutoAssignAllowed AutoAssign = "allowed"
+	// AutoAssignNever: a person unassigned the device.
+	AutoAssignNever AutoAssign = "never"
+	// AutoAssignRejected: a person said the device is not the one it was
+	// recognised as, so another device has the same name.
+	AutoAssignRejected AutoAssign = "rejected"
+)
 
 // ValidateDeviceLabel checks a device label (empty is allowed).
 func ValidateDeviceLabel(label string) (string, error) {

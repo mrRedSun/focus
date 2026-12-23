@@ -76,6 +76,14 @@ enforcement:
   # else, within shared_retention (co-hosted names do not count).
   min_sightings: 3
 
+recognition:
+  # Ask Wi-Fi devices for the name they announce (one unicast mDNS question,
+  # UDP 5353, to assigned devices and to unassigned ones that use a group;
+  # never to ignored ones) and assign a device that came back with a new
+  # private Wi-Fi address to its owner. false asks nobody and assigns
+  # nothing automatically.
+  enabled: true
+
 notifier:
   # Reserved for warnings in phase 3; not used in shadow mode.
   url: ""

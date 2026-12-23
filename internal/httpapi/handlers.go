@@ -94,6 +94,20 @@ func (a *api) setDeviceIgnored(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toDevice(d))
 }
 
+func (a *api) rejectRecognition(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	d, err := a.svc.Devices.RejectRecognition(r.Context(), domain.DeviceID(id))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toDevice(d))
+}
+
 func (a *api) claimDevice(w http.ResponseWriter, r *http.Request) {
 	var in claimInput
 	if err := decodeJSON(r, &in); err != nil {

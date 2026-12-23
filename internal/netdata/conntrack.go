@@ -18,6 +18,9 @@ type FlowKey struct {
 // Flow is one conntrack entry with its byte counters.
 type Flow struct {
 	Key FlowKey
+	// SentBytes is the original-direction byte count. Only the LAN device
+	// makes it grow.
+	SentBytes uint64
 	// ReplyBytes is the reply-direction byte count: bytes downloaded by
 	// the LAN device.
 	ReplyBytes uint64
@@ -69,11 +72,13 @@ func parseConntrackLine(f []string) (flow Flow, ok bool, err bool) {
 	sport, e3 := strconv.ParseUint(orig.get("sport"), 10, 16)
 	dport, e4 := strconv.ParseUint(orig.get("dport"), 10, 16)
 	bytes, e5 := strconv.ParseUint(reply.get("bytes"), 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || !src.Is4() || !dst.Is4() {
+	sent, e6 := strconv.ParseUint(orig.get("bytes"), 10, 64)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || e6 != nil || !src.Is4() || !dst.Is4() {
 		return flow, false, true
 	}
 	flow = Flow{
 		Key:        FlowKey{Proto: proto, Src: src, Dst: dst, SPort: uint16(sport), DPort: uint16(dport)},
+		SentBytes:  sent,
 		ReplyBytes: bytes,
 	}
 	return flow, true, false

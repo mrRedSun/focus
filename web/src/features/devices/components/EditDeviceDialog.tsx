@@ -59,7 +59,7 @@ export function EditDeviceDialog({ device }: { device: Device }) {
         <form id={`device-${String(device.id)}`} onSubmit={(e) => { void onSubmit(e); }} className="grid gap-4" noValidate>
           <div className="grid gap-1.5">
             <Label htmlFor={`label-${String(device.id)}`}>Label</Label>
-            <Input id={`label-${String(device.id)}`} placeholder={device.hostname} {...form.register("label")} />
+            <Input id={`label-${String(device.id)}`} placeholder={device.hostname || device.learned_name} {...form.register("label")} />
             <FieldError message={form.formState.errors.label?.message} />
           </div>
           <div className="grid gap-1.5">

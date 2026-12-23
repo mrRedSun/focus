@@ -20,6 +20,8 @@ type DeviceStore interface {
 	DeviceByKey(ctx context.Context, key domain.DeviceKey) (domain.Device, error)
 	UpdateDevice(ctx context.Context, id domain.DeviceID, label string, person *domain.PersonID, at time.Time) error
 	SetDeviceIgnored(ctx context.Context, id domain.DeviceID, ignored bool) error
+	RecogniseDevice(ctx context.Context, id domain.DeviceID, at time.Time, match store.Match) (domain.DeviceID, bool, error)
+	RejectRecognition(ctx context.Context, id domain.DeviceID) error
 	DeviceGroups(ctx context.Context) ([]store.DeviceGroup, error)
 	ClaimDevice(ctx context.Context, c store.Claim) (domain.Device, error)
 	PersonExists(ctx context.Context, id domain.PersonID) (bool, error)
@@ -104,7 +106,7 @@ func (d *Devices) List(ctx context.Context) ([]DeviceView, error) {
 
 // Update sets a device's label and owner (nil unassigns it). Assigning
 // starts storing usage from now; unassigning deletes the device's stored
-// per-minute usage.
+// per-minute usage and rules out recognising it automatically.
 func (d *Devices) Update(ctx context.Context, id domain.DeviceID, label string, person *domain.PersonID) (domain.Device, error) {
 	clean, err := domain.ValidateDeviceLabel(label)
 	if err != nil {
@@ -138,6 +140,28 @@ func (d *Devices) SetIgnored(ctx context.Context, id domain.DeviceID, ignored bo
 		return domain.Device{}, domain.Problems{"ignored": "unassign the device before ignoring it"}.Err()
 	}
 	if err := d.store.SetDeviceIgnored(ctx, id, ignored); err != nil {
+		return domain.Device{}, err
+	}
+	d.notify()
+	return d.store.GetDevice(ctx, id)
+}
+
+// Recognise assigns an unassigned device to the owner of the assigned device
+// that match names, with the same effect as a person doing it: usage counts
+// from now and the owner's blocks apply. It reports that device, and false
+// when match finds none.
+func (d *Devices) Recognise(ctx context.Context, id domain.DeviceID, match store.Match) (domain.DeviceID, bool, error) {
+	from, ok, err := d.store.RecogniseDevice(ctx, id, d.now(), match)
+	if ok {
+		d.notify()
+	}
+	return from, ok, err
+}
+
+// RejectRecognition is "not this device": it unassigns a device that was
+// recognised automatically and rules out recognising it again.
+func (d *Devices) RejectRecognition(ctx context.Context, id domain.DeviceID) (domain.Device, error) {
+	if err := d.store.RejectRecognition(ctx, id); err != nil {
 		return domain.Device{}, err
 	}
 	d.notify()

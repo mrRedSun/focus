@@ -348,7 +348,7 @@ end
 - **MAC for LAN devices.** The MAC is the device's stored identity; its
   address changes with DHCP and a stale address could block another device.
   A rotated private Wi-Fi MAC is a new, unassigned device (not blocked,
-  shown in the unassigned list). WireGuard peers have fixed tunnel addresses
+  shown in the unassigned list) until it is recognised or claimed. WireGuard peers have fixed tunnel addresses
   and no MAC.
 - **Fail open.** Every element has a lifetime of at most three poll
   intervals (`3 × poll_interval`, at most 900 s) and never beyond the block
@@ -460,7 +460,9 @@ end
 ### Known bypasses
 
 - A device that changes its MAC (private Wi-Fi address rotation) is a new
-  device until it is claimed.
+  device until it is recognised (see "Recognising a device with a new
+  address") or claimed. Renaming the device as well, or blocking mDNS on it,
+  defeats the recognition.
 - Addresses the shared table has not seen often enough, or that also answer
   other names (shared CDN addresses, Google front ends), are never blocked:
   the service stays reachable through them. The Collector page shows
@@ -487,14 +489,16 @@ end
   (`usage_minutes`) exists only for assigned devices, and only from the
   moment they were assigned: claiming a device starts storing its usage
   then, with no history. An unassigned device keeps its identity (MAC or
-  tunnel address, DHCP hostname, last address), when it was last seen and,
-  per group, the last time it used the group (`device_groups`) — enough
-  for the unassigned list and the claim flow, no minutes and no bytes.
+  tunnel address, DHCP hostname, last address), the name and model it
+  announces, when it was last seen and, per group, the last time it used the
+  group (`device_groups`) — enough for the unassigned list, the claim flow
+  and recognising it, no minutes and no bytes.
   Unassigning a device deletes its per-minute usage and keeps only that
   summary.
 - A device can be **ignored** from the Devices page (only while
-  unassigned): everything but its identity and the flag is deleted, and
-  nothing more is recorded about it. It leaves the unassigned list and is
+  unassigned): everything but its identity, the flag and whether a person
+  ruled out recognising it is deleted, and nothing more is recorded about it.
+  It is not asked for its name. It leaves the unassigned list and is
   shown in a separate "Ignored" list where it can be un-ignored. Claiming
   an ignored device ends ignoring it.
 - Known gaps (documented, not solved): mobile data without the VPN; the
@@ -502,6 +506,96 @@ end
   another device); a browser configured with its own DoH provider bypasses
   AdGuard (its traffic counts only through the shared address table, when
   another device resolved the same exclusive addresses).
+
+### Recognising a device with a new address
+
+An assigned laptop came back with a new private (randomised) MAC and was a
+new, unassigned device for hours: no usage, no block, and nobody noticed. It
+sends no DHCP hostname, and its DNS goes through a work VPN. What it does do
+is answer a **unicast** mDNS question for its own address: a PTR query for
+`<reversed ip>.in-addr.arpa` with the QU bit to UDP port 5353 returns
+`<name>.local` and, on a Mac, a `_device-info` record with the model. An
+unprivileged socket in the container is enough. Nothing is multicast and
+the router is not involved.
+
+**Asking** (`internal/mdns`, `internal/recognise`). After each poll a
+separate goroutine asks the devices that are due, at most 4 at once, one
+second and one retry each. The poll, the accounting and enforcement never
+wait for it; kicks during a round become one. Asked are only LAN devices in
+`networks.clients` that sent something in the last 10 minutes and that the
+router still maps to the address:
+
+- assigned ones when first seen (also after a restart), when their address
+  changed (at most every 10 minutes for that reason), then every 4 hours;
+- unassigned ones that used a group in the last 10 minutes: at once, after
+  silence again in 2, 4, 8 … minutes up to 4 hours, after an answer every
+  4 hours.
+
+Ignored devices and WireGuard peers are never asked, and the network is never
+swept. Silence is normal (asleep, Android) and not logged as a problem.
+Replies are untrusted: only from the asked address and port, for our question,
+at most 4 KiB and 64 records per section, one single-label `.local` name of at
+most 63 bytes of printable UTF-8. The parser is fuzz-tested. The last name and
+model are stored with the device (`learned_name`, `learned_model`, migration
+0010) and the name is shown when there is no label or hostname.
+
+**Rules** (`recognise.Decide`, pure). A wrong match blocks somebody else's
+device, so an unassigned device is assigned only if all of this holds:
+
+1. Its MAC is locally administered, it is not ignored, and no person ever
+   unassigned it.
+2. Its name is distinctive: something is left after removing product, system
+   and filler words, digits and single letters. `MacBook-Pro-2`, `iPhone-16e`
+   and `localhost` never match. A person's name that is also a product word
+   ("Max") does not count either.
+3. The name equals (ignoring case) that of at least one assigned device, and
+   all assigned devices with it belong to one person.
+4. No such device is a different known model.
+5. None of them is on the network now, and the device itself is.
+6. No other unassigned device with the name is on the network, and none with
+   the name was marked "not this device": then two devices are known to share
+   the name, and a third address could be either.
+
+**Who is on the network** (`internal/presence`). Leases and ARP entries stay
+for hours. Download counters are no proof either: servers keep sending to a
+connection whose client is gone. Only the device itself makes the *upload*
+counter of one of its conntrack entries grow, or creates a new entry, so that
+is the evidence, taken from every poll's snapshot and including connections to
+the router (DNS). An answered mDNS question counts too. A device is present
+for 10 minutes after its latest evidence. It is absent only if it gave none
+while polls covered the whole 10 minutes; after a start or a gap of more
+than three poll intervals nothing is assigned until they have. An awake
+device sends something far more often than that. A sleeping one does not, so
+a namesake of a sleeping device can be mistaken for it; that takes another
+device with the same distinctive name, no conflicting model and a private
+address. The price is that a device is recognised about 10 minutes after its
+old address went silent, not at once. The evidence is kept in memory only.
+
+**Effect.** The decision is made again inside the write transaction on the
+rows as they are then, so it cannot race with an edit. The device gets the
+owner, usage from that moment (no history), the label and hostname of the
+match unless it has its own, and `recognised_from` / `recognised_at`. The
+match is the same known model if there is one, then the device seen last. It
+goes through the devices service like a manual assignment, which kicks
+enforcement. Both addresses belong to the person, so they share the quota and
+a minute used on both is charged once. The log has one INFO line with device
+IDs, no names.
+
+**A person has the last word** (`auto_assign`). "Not this device" on the
+Devices page unassigns the device, removes the label and hostname it took over
+and marks it `rejected`. A plain unassign marks it `never`. Neither is ever
+assigned automatically again, also after ignoring it for a while; assigning it
+by hand works as before (and turns `rejected` into `never`, so the name can
+match again). Claiming a recognised device or giving it another owner
+replaces the recognition. Migration 0010 marks unassigned devices that were
+claimed or labelled before as `never`: somebody left them unassigned on
+purpose, as far as one can tell.
+
+Known limits: a device must have answered at least once before its address
+changed. Names are what devices say, so a device renamed to match is taken
+for the other one. As with any unassign, minutes a wrong match charged more
+than an hour ago stay until a replay. Ignoring a rejected device erases its
+name, so it no longer keeps that name from matching.
 
 ## Server
 

@@ -77,9 +77,9 @@ garbage
 `)
 	flows, res := ParseConntrack(in)
 	want := []Flow{
-		{Key: FlowKey{"tcp", addr("10.20.0.20"), addr("198.51.100.10"), 51000, 443}, ReplyBytes: 250000},
-		{Key: FlowKey{"udp", addr("10.1.0.2"), addr("198.51.100.54"), 24133, 443}, ReplyBytes: 128},
-		{Key: FlowKey{"udp", addr("10.20.0.21"), addr("198.51.100.55"), 5000, 443}, ReplyBytes: 0},
+		{Key: FlowKey{"tcp", addr("10.20.0.20"), addr("198.51.100.10"), 51000, 443}, SentBytes: 1200, ReplyBytes: 250000},
+		{Key: FlowKey{"udp", addr("10.1.0.2"), addr("198.51.100.54"), 24133, 443}, SentBytes: 342, ReplyBytes: 128},
+		{Key: FlowKey{"udp", addr("10.20.0.21"), addr("198.51.100.55"), 5000, 443}, SentBytes: 80, ReplyBytes: 0},
 	}
 	if len(flows) != len(want) {
 		t.Fatalf("got %d flows: %+v", len(flows), flows)

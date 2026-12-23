@@ -113,6 +113,24 @@ attribution:
 	}
 }
 
+func TestRecognitionSwitch(t *testing.T) {
+	off := validYAML(t) + "\nrecognition:\n  enabled: false\n"
+	for _, tt := range []struct {
+		name, body, env string
+		want            bool
+	}{
+		{"on by default", validYAML(t), "", true},
+		{"off in the file", off, "", false},
+		{"environment wins", off, "true", true},
+		{"off in the environment", validYAML(t), "false", false},
+	} {
+		c, err := Load(writeConfig(t, tt.body), env(map[string]string{"FOCUS_RECOGNITION": tt.env}))
+		if err != nil || c.Recognition != tt.want {
+			t.Errorf("%s: %v, %v", tt.name, c.Recognition, err)
+		}
+	}
+}
+
 func TestLocalNetworksAndBackfill(t *testing.T) {
 	body := validYAML(t) + `
 attribution:
@@ -213,6 +231,7 @@ func TestInvalid(t *testing.T) {
 		"block min sightings text":   {env: map[string]string{"FOCUS_BLOCK_MIN_SIGHTINGS": "many"}, want: "FOCUS_BLOCK_MIN_SIGHTINGS"},
 		"shared max entries":         {env: map[string]string{"FOCUS_SHARED_MAX_ENTRIES": "10"}, want: "attribution.shared_max_entries: must be 1000 to 2000000"},
 		"shared max entries nan":     {env: map[string]string{"FOCUS_SHARED_MAX_ENTRIES": "many"}, want: "FOCUS_SHARED_MAX_ENTRIES"},
+		"recognition not bool":       {env: map[string]string{"FOCUS_RECOGNITION": "maybe"}, want: "FOCUS_RECOGNITION"},
 		"shared fallback not bool":   {env: map[string]string{"FOCUS_SHARED_FALLBACK": "maybe"}, want: "FOCUS_SHARED_FALLBACK"},
 		"shared fallback yaml": {
 			edit: func(s string) string { return s + "attribution:\n  shared_fallback: sometimes\n" },

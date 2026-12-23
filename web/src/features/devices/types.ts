@@ -13,6 +13,16 @@ export interface Device {
   ignored: boolean;
   /** When usage storage started; null when unassigned or assigned before this was recorded. */
   assigned_at: string | null;
+  /** The name the device announces on the network; empty when it never said. */
+  learned_name: string;
+  /** Set while the device is assigned because it was recognised as another one. */
+  recognised: Recognition | null;
+}
+
+export interface Recognition {
+  /** The assigned device it was recognised as. */
+  device_id: number;
+  at: string;
 }
 
 export interface RecentTraffic {
@@ -49,5 +59,5 @@ export interface DeviceClaim {
 }
 
 export function deviceName(d: Device): string {
-  return d.label || d.hostname || d.ident;
+  return d.label || d.hostname || d.learned_name || d.ident;
 }

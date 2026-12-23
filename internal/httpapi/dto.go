@@ -48,13 +48,26 @@ type deviceDTO struct {
 	// AssignedAt is when usage storage started (null when unassigned or
 	// assigned before this was recorded).
 	AssignedAt *string `json:"assigned_at"`
+	// LearnedName is the name the device announces on the network.
+	LearnedName string `json:"learned_name"`
+	// Recognised is set while the device is assigned because it was
+	// recognised as another one.
+	Recognised *recognitionDTO `json:"recognised"`
+}
+
+type recognitionDTO struct {
+	DeviceID domain.DeviceID `json:"device_id"`
+	At       *string         `json:"at"`
 }
 
 func toDevice(d domain.Device) deviceDTO {
 	dto := deviceDTO{
 		ID: d.ID, Kind: d.Key.Kind, Ident: d.Key.Ident, Label: d.Label, Hostname: d.Hostname,
 		PersonID: d.PersonID, FirstSeen: ts(d.FirstSeen), LastSeen: ts(d.LastSeen), ClaimedBy: d.ClaimedBy,
-		Ignored: d.Ignored, AssignedAt: ts(d.AssignedAt),
+		Ignored: d.Ignored, AssignedAt: ts(d.AssignedAt), LearnedName: d.LearnedName,
+	}
+	if r := d.Recognised; r != nil {
+		dto.Recognised = &recognitionDTO{DeviceID: r.From, At: ts(r.At)}
 	}
 	if d.LastIP.IsValid() {
 		dto.LastIP = d.LastIP.String()

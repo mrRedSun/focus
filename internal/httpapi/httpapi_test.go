@@ -508,6 +508,7 @@ func TestOnlyAdminsChangeThings(t *testing.T) {
 		{method: "POST", path: "/api/people", body: `{"name":"Kim"}`},
 		{method: "PATCH", path: "/api/devices/1", body: `{"label":"x","person_id":null}`},
 		{method: "PUT", path: "/api/devices/1/ignored", body: `{"ignored":true}`},
+		{method: "DELETE", path: "/api/devices/1/recognition"},
 		{method: "POST", path: "/api/devices/claim", body: `{"person_id":1,"label":""}`},
 		{method: "POST", path: "/api/groups", body: `{}`},
 		{method: "PUT", path: "/api/groups/1", body: `{}`},
@@ -519,6 +520,58 @@ func TestOnlyAdminsChangeThings(t *testing.T) {
 	}
 	if w, _ := do(t, h, req{method: "POST", path: "/api/people", body: `{"name":"Kim"}`, headers: admin}); w.Code != 201 {
 		t.Fatalf("admin create = %d", w.Code)
+	}
+}
+
+func TestNotThisDevice(t *testing.T) {
+	h, s := newHandler(t)
+	ctx := context.Background()
+	p, _ := s.CreatePerson(ctx, "Sam", t0)
+	ip := netip.MustParseAddr(phoneIP)
+	old, err := s.ClaimDevice(ctx, store.Claim{Key: domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}, IP: ip, Person: p.ID, Label: "Laptop", At: t0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:02"}
+	if err := s.CommitPoll(ctx, store.PollCommit{Sightings: []domain.DeviceSighting{{Key: key, IP: ip, At: t0}}}); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.DeviceByKey(ctx, key)
+	if err := s.LearnDevice(ctx, d.ID, "Zephyr", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.RecogniseDevice(ctx, d.ID, t0, func([]domain.Device) (domain.DeviceID, bool) { return old.ID, true }); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	w, _ := do(t, h, req{method: "GET", path: "/api/devices"})
+	var list []map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 2 {
+		t.Fatalf("list = %s %v", w.Body, err)
+	}
+	for _, item := range list {
+		if item["id"] == float64(old.ID) {
+			if item["recognised"] != nil || item["learned_name"] != "" {
+				t.Fatalf("claimed device = %v", item)
+			}
+			continue
+		}
+		r, _ := item["recognised"].(map[string]any)
+		if r["device_id"] != float64(old.ID) || r["at"] != "2026-12-21T18:30:00Z" || item["learned_name"] != "Zephyr" {
+			t.Fatalf("recognised device = %v", item)
+		}
+	}
+	path := fmt.Sprintf("/api/devices/%d/recognition", d.ID)
+	if w, _ := do(t, h, req{method: "DELETE", path: path, headers: map[string]string{"Sec-Fetch-Site": "cross-site"}}); w.Code != 403 {
+		t.Fatalf("cross-site = %d", w.Code)
+	}
+	if w, out := do(t, h, req{method: "DELETE", path: path}); w.Code != 200 || out["person_id"] != nil || out["recognised"] != nil {
+		t.Fatalf("reject = %d %v", w.Code, out)
+	}
+	if w, _ := do(t, h, req{method: "DELETE", path: path}); w.Code != 409 {
+		t.Fatalf("reject again = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "DELETE", path: "/api/devices/99/recognition"}); w.Code != 404 {
+		t.Fatalf("missing device = %d", w.Code)
 	}
 }
 
