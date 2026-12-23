@@ -53,8 +53,9 @@ export function DevicesPage() {
                   <CardHeader>
                     <CardTitle>Unassigned</CardTitle>
                     <CardDescription>
-                      Only which groups they used and when is kept: no minutes, no bytes. Assigning a device stores
-                      its usage from then on, with no history. Ignore a device to keep nothing about it.
+                      Only the name they give on the network, which groups they used and when are kept: no minutes,
+                      no bytes. Assigning a device stores its usage from then on, with no history. Ignore a device to
+                      keep nothing about it.
                     </CardDescription>
                   </CardHeader>
                   <CardContent>

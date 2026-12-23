@@ -42,3 +42,8 @@ export function useSetDeviceIgnored() {
     onSuccess: invalidate,
   });
 }
+
+export function useRejectRecognition() {
+  const invalidate = useInvalidateDevices();
+  return useMutation({ mutationFn: devicesApi.rejectRecognition, onSuccess: invalidate });
+}

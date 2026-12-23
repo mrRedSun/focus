@@ -7,6 +7,7 @@ import { formatBytes, formatDateTime, formatMinutes } from "@/lib/format";
 import { useSetDeviceIgnored } from "../queries";
 import { deviceName, type DeviceListItem } from "../types";
 import { EditDeviceDialog } from "./EditDeviceDialog";
+import { RecognisedNote } from "./RecognisedNote";
 
 interface Props {
   devices: DeviceListItem[];
@@ -65,6 +66,14 @@ export function DeviceTable({ devices, people, groups, timeZone }: Props) {
             <TableCell>
               <div className="max-w-40 truncate font-medium">{deviceName(d)}</div>
               <div className="font-mono text-xs text-muted-foreground">{d.ident}</div>
+              {d.recognised && (
+                <RecognisedNote
+                  device={d}
+                  recognition={d.recognised}
+                  source={devices.find((s) => s.id === d.recognised?.device_id)}
+                  timeZone={timeZone}
+                />
+              )}
             </TableCell>
             <TableCell>
               {d.person_id === null ? (
