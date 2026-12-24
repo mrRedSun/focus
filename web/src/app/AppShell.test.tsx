@@ -31,7 +31,13 @@ describe("AppShell", () => {
     expect(links.at(-1)).toHaveAttribute("aria-current", "page");
   });
 
-  it("widens only the About page", () => {
+  it("gives the Practice page the whole space below the header", () => {
+    renderAt("/practice");
+    expect(screen.getByRole("main")).toHaveClass("flex-1");
+    expect(screen.getByRole("main")).not.toHaveClass("px-4", "max-w-5xl");
+  });
+
+  it("widens the About page", () => {
     renderAt("/about/");
     expect(screen.getByRole("main")).not.toHaveClass("max-w-5xl");
     expect(screen.getByRole("navigation", { name: "Main" })).not.toHaveClass("max-w-5xl");

@@ -1,34 +1,61 @@
 import { Delete } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useRef, type ReactNode, type Ref } from "react";
+import { BlockText } from "./BlockText";
 
 interface Props {
+  ref?: Ref<HTMLDivElement>;
   onDigit: (d: string) => void;
   onBackspace: () => void;
   onSubmit: () => void;
-  disabled?: boolean;
 }
 
 const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/** A large on-screen number pad for phones; the keyboard works too. */
-export function Keypad({ onDigit, onBackspace, onSubmit, disabled }: Props) {
-  const key = "h-14 text-2xl font-semibold tabular-nums sm:h-12 sm:text-xl";
+/** Reacts when the finger lands, not when it leaves; clicks without a pointer (keyboard, screen reader) work too. */
+function Key({ name, onPress, children, strong }: { name: string; onPress: () => void; children: ReactNode; strong?: boolean }) {
+  const pressed = useRef(false);
   return (
-    <div className="mx-auto grid w-full max-w-xs grid-cols-3 gap-2" role="group" aria-label="Number pad">
+    <button
+      type="button"
+      className="ar-key"
+      data-key={name}
+      data-strong={strong}
+      aria-label={name}
+      // Keeps the focus in the answer field.
+      onMouseDown={(e) => { e.preventDefault(); }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        pressed.current = true;
+        onPress();
+      }}
+      onClick={() => {
+        if (!pressed.current) onPress();
+        pressed.current = false;
+      }}
+    >
+      <span>{children}</span>
+    </button>
+  );
+}
+
+/** A large on-screen number pad; the keyboard works too. */
+export function Keypad({ ref, onDigit, onBackspace, onSubmit }: Props) {
+  return (
+    <div ref={ref} className="ar-keypad" role="group" aria-label="Number pad">
       {keys.map((k) => (
-        <Button key={k} type="button" variant="outline" className={key} disabled={disabled} onClick={() => { onDigit(k); }}>
-          {k}
-        </Button>
+        <Key key={k} name={k} onPress={() => { onDigit(k); }}>
+          <BlockText>{k}</BlockText>
+        </Key>
       ))}
-      <Button type="button" variant="outline" className={key} disabled={disabled} onClick={onBackspace} aria-label="Delete">
-        <Delete className="size-6" />
-      </Button>
-      <Button type="button" variant="outline" className={key} disabled={disabled} onClick={() => { onDigit("0"); }}>
-        0
-      </Button>
-      <Button type="button" className={key} disabled={disabled} onClick={onSubmit}>
-        OK
-      </Button>
+      <Key name="Delete" onPress={onBackspace}>
+        <Delete aria-hidden />
+      </Key>
+      <Key name="0" onPress={() => { onDigit("0"); }}>
+        <BlockText>0</BlockText>
+      </Key>
+      <Key name="OK" onPress={onSubmit} strong>
+        <BlockText>OK</BlockText>
+      </Key>
     </div>
   );
 }

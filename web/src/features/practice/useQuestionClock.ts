@@ -1,0 +1,57 @@
+import { useEffect, useEffectEvent, useState } from "react";
+import type { Round } from "./api";
+import { practiceApi } from "./api";
+import { remaining, type Clock } from "./game/clock";
+
+/** The question has landed and can be read by now. */
+const landedMs = 200;
+
+/**
+ * The clock of the current question. It starts once the question is shown
+ * (`visible`) on a page that is in view, tells the server so, and then
+ * follows the time the server says is left. Null while no clock runs.
+ */
+export function useQuestionClock(round: Round, visible: boolean, onTimeout: () => void): Clock | null {
+  const [clock, setClock] = useState<Clock | null>(null);
+  const { id, seq, limit_ms: limitMs, full_speed_ms: fullSpeedMs, remaining_ms: leftMs } = round;
+
+  useEffect(() => {
+    if (!visible || limitMs === null) return;
+    let current = true;
+    let landing: ReturnType<typeof setTimeout> | undefined;
+    const run = (left: number) => {
+      setClock({ seq, limitMs, fullSpeedMs: fullSpeedMs ?? 0, endsAt: performance.now() + left });
+    };
+    const start = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", start);
+      landing = setTimeout(() => {
+        run(leftMs ?? limitMs);
+        practiceApi.startClock(id, seq).then(
+          (r) => {
+            if (current && r.seq === seq && r.remaining_ms !== null) run(r.remaining_ms);
+          },
+          // Without the report the server counts from when it sent the
+          // question. The clock here goes on; the answer shows a real problem.
+          () => undefined,
+        );
+      }, landedMs);
+    };
+    document.addEventListener("visibilitychange", start);
+    start();
+    return () => {
+      current = false;
+      clearTimeout(landing);
+      document.removeEventListener("visibilitychange", start);
+    };
+  }, [id, seq, limitMs, fullSpeedMs, leftMs, visible]);
+
+  const running = clock?.seq === seq && visible ? clock : null;
+  const timeout = useEffectEvent(onTimeout);
+  useEffect(() => {
+    if (!running) return;
+    const t = setTimeout(() => { timeout(); }, remaining(running, performance.now()));
+    return () => { clearTimeout(t); };
+  }, [running]);
+  return running;
+}

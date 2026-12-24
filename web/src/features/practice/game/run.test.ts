@@ -1,4 +1,4 @@
-import { advance, callout, countUp, newRun, quickMs, sceneLevel, type Run } from "./run";
+import { advance, callout, newRun, sceneLevel, type Run } from "./run";
 
 const right = (run: Run, prompt = "3 × 4") => advance(run, { correct: true, prompt });
 const wrong = (run: Run, prompt = "7 × 8") => advance(run, { correct: false, prompt });
@@ -23,33 +23,31 @@ describe("combo", () => {
 
 describe("sceneLevel", () => {
   it("rises in steps and stays at the top", () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 40].map(sceneLevel)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4]);
+    expect([0, 1, 2, 3, 4, 6, 7, 9, 10, 30].map(sceneLevel)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
   });
 });
 
 describe("callout", () => {
-  const call = (before: Run, prompt = "3 × 4", ms = 9000) => callout(before, right(before, prompt), prompt, ms);
+  const call = (before: Run, over: Partial<Parameters<typeof callout>[2]> = {}) => {
+    const answer = { prompt: "3 × 4", speedPoints: 10, newStar: null, ...over };
+    return callout(before, right(before, answer.prompt), answer);
+  };
 
   it("names a new level, and a plain hit in between", () => {
     expect(call(streak(0))).toEqual({ text: "Crack!", kind: "hit", quick: false });
     expect(call(streak(1))).toEqual({ text: "Warmed up!", kind: "level", quick: false });
     expect(call(streak(2)).kind).toBe("hit");
-    expect(call(streak(7)).text).toBe("Unstoppable!");
+    expect(call(streak(9)).text).toBe("Unstoppable!");
   });
 
-  it("puts a repaired question before everything else", () => {
-    expect(call(wrong(streak(3)), "7 × 8")).toMatchObject({ text: "Fixed!", kind: "fixed" });
+  it("puts a star before a repaired question, and that before a level", () => {
+    const before = wrong(streak(3));
+    expect(call(before, { prompt: "7 × 8" })).toMatchObject({ text: "Fixed!", kind: "fixed" });
+    expect(call(before, { prompt: "7 × 8", newStar: 2 })).toMatchObject({ text: "Star 2!", kind: "star" });
   });
 
-  it("marks quick answers and never slow ones", () => {
-    expect(call(newRun, "3 × 4", quickMs - 1).quick).toBe(true);
-    expect(call(newRun, "3 × 4", quickMs).quick).toBe(false);
-    expect(call(newRun, "3 × 4", 600_000)).toEqual(call(newRun));
-  });
-});
-
-describe("countUp", () => {
-  it("ends exactly at the total", () => {
-    expect([0, 0.1, 0.5, 0.99, 1, 1.2].map((p) => countUp(5, p))).toEqual([0, 1, 3, 5, 5, 5]);
+  it("marks quick answers", () => {
+    expect(call(newRun, { speedPoints: 45 }).quick).toBe(true);
+    expect(call(newRun, { speedPoints: 44 }).quick).toBe(false);
   });
 });
