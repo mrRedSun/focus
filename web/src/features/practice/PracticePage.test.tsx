@@ -23,6 +23,8 @@ const status = (over: Partial<GameStatus["eligibility"]> = {}, active: Round | n
   mastery: [
     { fact: "7x8", level: "learning", attempts: 3, wrong: 2, avg_ms: 6000 },
     { fact: "3x3", level: "mastered", attempts: 4, wrong: 0, avg_ms: 1000 },
+    { fact: "6x14", level: "good", attempts: 2, wrong: 0, avg_ms: 5000 },
+    { fact: "13x19", level: "learning", attempts: 1, wrong: 1, avg_ms: 20_000 },
   ],
 });
 
@@ -35,11 +37,13 @@ interface Call {
 interface Api {
   status?: GameStatus;
   first?: Round;
+  /** The start call is refused with this message. */
+  lostAtStart?: string;
   answers?: (AnswerResult | { status: number; message: string })[];
 }
 
 /** The game API with one prepared reply per answer. The start call returns the clock of the current question. */
-function mockGame({ status: st = status(), first = round, answers = [] }: Api = {}) {
+function mockGame({ status: st = status(), first = round, answers = [], lostAtStart }: Api = {}) {
   const calls: Call[] = [];
   let current = st.active ?? first;
   const reply = (body: unknown, code = 200) => Promise.resolve(new Response(JSON.stringify(body), { status: code }));
@@ -51,6 +55,7 @@ function mockGame({ status: st = status(), first = round, answers = [] }: Api = 
       if (path === "/api/me") return reply({ timezone: "UTC" });
       if (path.startsWith("/api/games/multiplication?")) return reply(st);
       if (path.endsWith("/rounds")) return reply(first);
+      if (path.endsWith("/start") && lostAtStart) return reply({ error: { code: "conflict", message: lostAtStart } }, 409);
       if (path.endsWith("/start")) return reply({ ...current, remaining_ms: current.limit_ms });
       if (path.endsWith("/abandon")) return reply({ status: "abandoned" });
       if (path.endsWith("/answers")) {
@@ -115,11 +120,15 @@ describe("PracticePage", () => {
     it("shows the times tables with their answers between games only", async () => {
       mockGame();
       renderPage();
-      const grid = await screen.findByRole("table", { name: "Mastery of the multiplication table" });
+      const grid = await screen.findByRole("table", { name: "Round 1: 3 to 12" });
       expect(within(grid).getAllByRole("cell")).toHaveLength(100);
       expect(within(grid).getByLabelText("7 × 8: Learning")).toHaveTextContent("56");
       expect(within(grid).getByLabelText("8 × 7: Learning")).toBeInTheDocument();
       expect(within(grid).getByLabelText("12 × 12: Not asked yet")).toBeInTheDocument();
+      const second = within(screen.getByRole("table", { name: "Round 2: 3 to 9 times 13 to 19" }));
+      expect(second.getByLabelText("6 × 14: Good")).toHaveTextContent("84");
+      const third = within(screen.getByRole("table", { name: "Round 3: 13 to 19" }));
+      expect(third.getByLabelText("19 × 13: Learning")).toHaveTextContent("247");
       await start();
       expect(screen.queryByRole("table")).not.toBeInTheDocument();
     });
@@ -206,6 +215,15 @@ describe("PracticePage", () => {
       await userEvent.keyboard("56{Enter}");
       expect(await screen.findByText("the round expired")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Start the game" })).toBeInTheDocument();
+    });
+
+    it("goes back to the start when the server refuses the clock of an old game", async () => {
+      const api = mockGame({ lostAtStart: "the rules changed" });
+      renderPage();
+      await start();
+      expect(await screen.findByText("the rules changed")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Start the game" })).toBeInTheDocument();
+      expect(api.sent()).toEqual([]);
     });
 
     it("asks once more before giving up", async () => {

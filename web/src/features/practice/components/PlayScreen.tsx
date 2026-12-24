@@ -84,7 +84,13 @@ export function PlayScreen({ session, steps, onAnswered, onLost, onGiveUp }: Pro
     }
   };
 
-  const clock = useQuestionClock(round, !holding, () => void send(null));
+  const clock = useQuestionClock(
+    round,
+    !holding,
+    () => void send(null),
+    // An answer on its way decides itself whether the game goes on.
+    (message) => { if (!sending.current) onLost(message); },
+  );
   const reading = useClockReading(clock);
   const outOfTime = reading?.seconds === 0;
 
