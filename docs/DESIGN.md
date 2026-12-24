@@ -410,9 +410,10 @@ end
   Practice page. There are four games: multiplication, flags (which
   country's flag is this?), capitals, and mixed, which asks at least three
   questions of each in every stage. The dashboard offers multiplication so
-  far, without the clock and the score; the rest is in the API.
+  far; the rest is in the API.
 - A round is one whole game: three stages of ten questions, each harder. All
-  numbers are in `internal/game/rules.go`.
+  numbers are in `internal/game/rules.go`. The dashboard calls the whole a
+  game and its stages rounds.
 
   | | Stage 1 | Stage 2 | Stage 3 |
   | --- | --- | --- | --- |
@@ -438,9 +439,26 @@ end
   clock runs from when the question was sent. An answer counts up to one
   second after the limit, for the network.
 - Products are typed or tapped on a large keypad (the input uses
-  `inputMode="none"` and a 36 px font, so phones show the keypad and do not
-  zoom; a keyboard works directly).
-- Flags and capitals offer four options, in a new order each time. The
+  `inputMode="none"`, so phones show the keypad only; a keyboard works
+  directly).
+- The play screen (`web/src/features/practice`) is a run out of a tunnel:
+  each question is a wall, and its distance is the clock. It creeps while
+  the speed points are full, then charges. A right answer breaks it, and the
+  points fly into the bar with the stars; a miss leaves it standing with the
+  right answer on it. The combo changes the colours and the power of the
+  hits, each stage the material of the walls and the shape of the tunnel.
+  - `game/` holds the rules of the screen as pure functions: combo and
+    callouts, stars and worth, the phases of a game (ready, play, break,
+    done). They only show what the server decides.
+  - `effects/` holds the scene (one canvas), the sound (Web Audio, off until
+    switched on) and the `Director`, the only place that ties events to
+    effects. The loop sleeps when nothing moves, when the page is hidden and
+    with reduced motion, which shows a still scene and no shakes or flights.
+  - A question is a pair of parts, `Face` (what is on the wall) and `Answer`
+    (the control), chosen by its `kind` in `components/questions.ts`.
+  - The clock of a question starts when its wall has landed. After a miss
+    the right answer stays for two seconds or until the next key or tap, and
+    the next clock waits for that.- Flags and capitals offer four options, in a new order each time. The
   wrong ones come from the same region (from others only if it is too
   small) and in the last stage of the flags game from the six flags that look
   most like the right one. They never could be right as well: flags that look the same (Chad
@@ -461,9 +479,9 @@ end
   belongs to. A mixed round
   reads and writes the records of each question's own game and has none
   itself.
-  The page shows a 10×10 mastery grid (new, learning, good, mastered); while
-  a round is played it shows no products, in the cells, tooltips or labels.
-  The round shows how many missed questions still wait to be answered.
+  The page shows the products of each stage in a grid (new, learning, good,
+  mastered), between games only, because it holds the answers.
+  The play screen shows how many missed questions still wait to be answered.
 - The server generates the questions and checks every answer; the browser
   sees only the current question (prompt, options, the address of its image)
   and a sequence number. The image address holds the round and the sequence

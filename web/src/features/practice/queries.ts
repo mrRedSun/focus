@@ -28,7 +28,7 @@ export function useStartRound() {
 export function useAnswer() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: ({ id, seq, answer }: { id: string; seq: number; answer: string }) => practiceApi.answer(id, seq, answer),
+    mutationFn: ({ id, seq, answer }: { id: string; seq: number; answer: string | null }) => practiceApi.answer(id, seq, answer),
     onSuccess: (res) => {
       if (res.won) void refresh();
     },

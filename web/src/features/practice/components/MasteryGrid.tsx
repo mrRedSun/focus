@@ -10,66 +10,66 @@ const styles: Record<Level, string> = {
 
 const labels: Record<Level, string> = { new: "Not asked yet", learning: "Learning", good: "Good", mastered: "Mastered" };
 
-const factors = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-
 /**
- * The multiplication table 3–12, each cell coloured by how well it is known
- * (a×b and b×a share a record). With showProducts false (during a round) no
- * cell, tooltip or label gives an answer away.
+ * A part of the multiplication table, each cell coloured by how well it is
+ * known (a×b and b×a share a record). It shows the products, so it is not for
+ * use during a game.
  */
-export function MasteryGrid({ cells, showProducts = true }: { cells: MasteryCell[]; showProducts?: boolean }) {
+export function MasteryGrid({ title, rows, columns, cells }: { title: string; rows: readonly number[]; columns: readonly number[]; cells: MasteryCell[] }) {
   const byFact = new Map(cells.map((c) => [c.fact, c]));
   const cell = (a: number, b: number) => byFact.get(`${String(Math.min(a, b))}x${String(Math.max(a, b))}`);
   return (
-    <div className="space-y-3">
-      <div className="overflow-x-auto">
-        <table className="mx-auto border-separate border-spacing-0.5 text-center text-xs tabular-nums sm:text-sm" aria-label="Mastery of the multiplication table">
-          <thead>
-            <tr>
-              <th scope="col" className="w-7 text-muted-foreground">
-                ×
-              </th>
-              {factors.map((b) => (
-                <th key={b} scope="col" className="w-7 font-medium text-muted-foreground sm:w-9">
-                  {b}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {factors.map((a) => (
-              <tr key={a}>
-                <th scope="row" className="font-medium text-muted-foreground">
-                  {a}
-                </th>
-                {factors.map((b) => {
-                  const c = cell(a, b);
-                  const level = c?.level ?? "new";
-                  const detail = c && c.attempts > 0 ? `, ${String(c.attempts - c.wrong)} of ${String(c.attempts)} right` : "";
-                  return (
-                    <td
-                      key={b}
-                      className={cn("h-7 w-7 rounded-sm sm:h-9 sm:w-9", styles[level])}
-                      title={`${String(a)} × ${String(b)}${showProducts ? ` = ${String(a * b)}` : ""}: ${labels[level]}${detail}`}
-                      aria-label={`${String(a)} × ${String(b)}: ${labels[level]}`}
-                    >
-                      {showProducts ? a * b : ""}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <ul className="flex flex-wrap justify-center gap-3 text-xs text-muted-foreground" aria-label="Legend">
-        {(Object.keys(labels) as Level[]).map((l) => (
-          <li key={l} className="flex items-center gap-1.5">
-            <span className={cn("inline-block size-3 rounded-sm", styles[l])} aria-hidden />
-            {labels[l]}
-          </li>
+    <table className="border-separate border-spacing-0.5 text-center text-xs tabular-nums sm:text-sm">
+      <caption className="mb-2 text-sm font-medium">{title}</caption>
+      <thead>
+        <tr>
+          <th scope="col" className="w-7 text-muted-foreground">
+            ×
+          </th>
+          {columns.map((b) => (
+            <th key={b} scope="col" className="w-7 font-medium text-muted-foreground sm:w-9">
+              {b}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((a) => (
+          <tr key={a}>
+            <th scope="row" className="font-medium text-muted-foreground">
+              {a}
+            </th>
+            {columns.map((b) => {
+              const c = cell(a, b);
+              const level = c?.level ?? "new";
+              const detail = c && c.attempts > 0 ? `, ${String(c.attempts - c.wrong)} of ${String(c.attempts)} right` : "";
+              return (
+                <td
+                  key={b}
+                  className={cn("h-7 w-7 rounded-sm sm:h-9 sm:w-9", styles[level])}
+                  title={`${String(a)} × ${String(b)} = ${String(a * b)}: ${labels[level]}${detail}`}
+                  aria-label={`${String(a)} × ${String(b)}: ${labels[level]}`}
+                >
+                  {a * b}
+                </td>
+              );
+            })}
+          </tr>
         ))}
-      </ul>
-    </div>
+      </tbody>
+    </table>
+  );
+}
+
+export function MasteryLegend() {
+  return (
+    <ul className="flex flex-wrap justify-center gap-3 text-xs text-muted-foreground" aria-label="Legend">
+      {(Object.keys(labels) as Level[]).map((l) => (
+        <li key={l} className="flex items-center gap-1.5">
+          <span className={cn("inline-block size-3 rounded-sm", styles[l])} aria-hidden />
+          {labels[l]}
+        </li>
+      ))}
+    </ul>
   );
 }

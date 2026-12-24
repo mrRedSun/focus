@@ -12,9 +12,13 @@ All notable changes to this project are documented here. The format follows
   difficulty, with a time limit for each question. Right and fast first
   answers give points; 40 to 85% of them give one to five stars, each a fifth
   of the group's reward. Below that nothing is earned, and the round does not
-  count towards the day's rewarded rounds. The API has the clock, the points
-  and the result; the dashboard does not show them yet. A round that is open
+  count towards the day's rewarded rounds. A round that is open
   during the upgrade is abandoned.
+- Multiplication practice is an animated arcade game: every question is a wall
+  that comes closer as its clock runs down, points fill a bar with the stars,
+  a combo makes the scene stronger, and the result counts up the earned
+  minutes. Sound effects can be switched on. Reduced motion is respected. The
+  mastery view covers the products of all three stages.
 - A won round now gives new groups 5 minutes instead of 3 (the seeded groups
   and the Groups form too). Existing groups keep their value; change it on
   the Groups page.
