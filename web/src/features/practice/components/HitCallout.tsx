@@ -5,16 +5,18 @@ import { BlockText } from "./BlockText";
 export function HitCallout({ hit }: { hit: Hit }) {
   const { callout, points, speedPoints } = hit;
   return (
-    <div className="ar-callout" data-kind={callout.kind} aria-hidden>
-      <BlockText>{callout.text}</BlockText>
+    <>
+      <div className="ar-callout" data-kind={callout.kind} aria-hidden>
+        <BlockText outlined>{callout.text}</BlockText>
+      </div>
       {points > 0 && (
-        <p className="ar-points">
+        <p className="ar-points" aria-hidden>
           <b>+{points - speedPoints}</b>
           <b data-quick={callout.quick}>
             +{speedPoints} {callout.quick ? "full speed!" : "speed"}
           </b>
         </p>
       )}
-    </div>
+    </>
   );
 }

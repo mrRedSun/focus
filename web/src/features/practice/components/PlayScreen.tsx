@@ -122,7 +122,7 @@ export function PlayScreen({ session, steps, onAnswered, onLost, onGiveUp }: Pro
       <Hud round={round} steps={steps} scoreRef={score} onGiveUp={onGiveUp} />
       <SidePanel session={session} holding={holding} countdown={inDanger ? reading.seconds : null} comboRef={combo} />
       {last?.kind === "hit" && !inDanger && <HitCallout key={round.seq} hit={last} />}
-      <div ref={area} className="ar-wall-area" onPointerDown={holding ? goOn : undefined}>
+      <div ref={area} className="ar-wall-area" data-shakes onPointerDown={holding ? goOn : undefined}>
         <Wall
           seq={shown.seq}
           material={materialOf(shown.stage)}

@@ -129,7 +129,7 @@ function drawOutside(ctx: CanvasRenderingContext2D, v: TunnelView): void {
 }
 
 function drawSqueeze(ctx: CanvasRenderingContext2D, v: TunnelView): void {
-  const wide = v.squeeze * Math.min(v.width, v.height) * 0.1;
+  const wide = v.squeeze * Math.min(v.width, v.height) * 0.15;
   ctx.fillStyle = css(ink, 0.85);
   ctx.beginPath();
   ctx.rect(0, 0, v.width, v.height);
@@ -146,7 +146,7 @@ function drawSqueeze(ctx: CanvasRenderingContext2D, v: TunnelView): void {
 export function drawTunnel(ctx: CanvasRenderingContext2D, v: TunnelView): void {
   if (v.open < 1) {
     drawCorridor(ctx, v);
-    if (v.beams > 0) drawBeams(ctx, v, Math.round(v.beams) * 2, css(v.outside[1], v.dark ? 0.16 : 0.34), 0.34);
+    if (v.beams > 0) drawBeams(ctx, v, Math.round(v.beams) * 2, v.dark ? css(v.outside[1], 0.2) : css(white, 0.26), 0.34);
   }
   if (v.open > 0) drawOutside(ctx, v);
 }

@@ -21,6 +21,9 @@ interface Props {
   onAgain: () => void;
 }
 
+/** The pieces of the last wall clear the view first. */
+const wallFallsMs = 450;
+
 const titles = ["The wall held", "You broke through", "You broke through", "Great escape", "Great escape", "Total demolition"];
 
 export function ResultScreen({ session, steps, timeZone, reduced, starting, error, onAgain }: Props) {
@@ -30,7 +33,7 @@ export function ResultScreen({ session, steps, timeZone, reduced, starting, erro
   const stars = useRef<HTMLDivElement>(null);
 
   // The score counts up at a steady pace, and each star lands as the count passes it.
-  const reveal = useReveal(700 + result.stars * 420, reduced);
+  const reveal = useReveal(700 + result.stars * 420, wallFallsMs, reduced);
   const score = Math.round(result.score * reveal);
   const lit = reveal === 1 ? result.stars : Math.min(result.stars, starProgress(score, result.max_score, steps).earned);
   const earned = answer.grant ? Math.min(result.earned_seconds, steps[lit - 1]?.seconds ?? 0) : 0;
@@ -55,7 +58,7 @@ export function ResultScreen({ session, steps, timeZone, reduced, starting, erro
   const title = titles[result.stars] ?? "You broke through";
 
   return (
-    <div className="ar-screen ar-result" data-stars={result.stars}>
+    <div className="ar-screen ar-result" data-counted={counted}>
       <h1 className="ar-heading" id="ar-result-text">
         <span className="sr-only">
           {title}. {result.score} points, {result.stars} of {result.max_stars} stars.

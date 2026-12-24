@@ -34,8 +34,8 @@ export function SidePanel({ session, holding, countdown, comboRef }: Props) {
           )
         ) : run.combo > 0 ? (
           <div className="ar-combo" key={run.combo}>
-            <BlockText>{`×${String(run.combo)}`}</BlockText>
-            <BlockText className="ar-combo-word">Combo</BlockText>
+            <BlockText outlined>{`×${String(run.combo)}`}</BlockText>
+            <BlockText outlined className="ar-combo-word">Combo</BlockText>
           </div>
         ) : (
           <p className="ar-broken">Smash it before it hits you!</p>
@@ -44,7 +44,7 @@ export function SidePanel({ session, holding, countdown, comboRef }: Props) {
       <div className="ar-side-extra">
         {countdown !== null && (
           <div className="ar-countdown" key={countdown}>
-            <BlockText>{String(countdown)}</BlockText>
+            <BlockText outlined>{String(countdown)}</BlockText>
           </div>
         )}
       </div>

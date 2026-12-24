@@ -23,7 +23,7 @@ export interface StageProps {
 export function ArcadeStage({ director, reduced, level, material, stars, running, calm, open, children }: StageProps) {
   const theme = useMedia("(prefers-color-scheme: dark)") ? "dark" : "light";
   const canvas = useRef<HTMLCanvasElement>(null);
-  const shaking = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const mood = useMemo((): Mood => {
     const outside = outsidePalette(theme);
     return { theme, palette: open ? outside : tunnelPalette(theme, level), outside, level, material, stars, running, calm, open };
@@ -31,8 +31,8 @@ export function ArcadeStage({ director, reduced, level, material, stars, running
 
   const firstMood = useRef(mood);
   useLayoutEffect(() => {
-    if (!canvas.current || !shaking.current) return;
-    return director.attach(new Scene(canvas.current, firstMood.current, reduced), shaking.current);
+    if (!canvas.current || !stage.current) return;
+    return director.attach(new Scene(canvas.current, firstMood.current, reduced), stage.current);
   }, [director, reduced]);
 
   useEffect(() => {
@@ -51,11 +51,9 @@ export function ArcadeStage({ director, reduced, level, material, stars, running
 
   return (
     <DirectorContext value={director}>
-      <div className="arcade" style={colors} data-theme={theme} data-level={level} data-calm={calm} data-open={open}>
-        <div ref={shaking} className="ar-shaking">
-          <canvas ref={canvas} className="ar-canvas" aria-hidden />
-          {children}
-        </div>
+      <div ref={stage} className="arcade" style={colors} data-theme={theme} data-level={level} data-calm={calm} data-open={open}>
+        <canvas ref={canvas} className="ar-canvas" data-shakes aria-hidden />
+        {children}
       </div>
     </DirectorContext>
   );

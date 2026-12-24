@@ -22,13 +22,6 @@
   min-height: calc(100svh - 10rem);
 }
 
-.ar-shaking {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-width: 0;
-}
-
 /* Larger than the stage, so a shake never shows an edge. */
 .ar-canvas {
   position: absolute;
@@ -49,6 +42,11 @@
   stroke-miterlimit: 2;
 }
 
+.ar-block-edge {
+  stroke: var(--ar-line);
+  stroke-width: 3.4;
+}
+
 .ar-label {
   font-size: 0.8rem;
   line-height: 1;
@@ -66,15 +64,31 @@
   grid-template: auto 3.5rem minmax(9rem, 1fr) auto / minmax(0, 1fr);
   grid-template-areas: "hud" "side" "wall" "answer";
   gap: 0.375rem;
-  padding: 0.375rem 0.75rem 0.625rem;
+  padding: 0 0.75rem 0.625rem;
   user-select: none;
   -webkit-user-select: none;
 }
 
+/* A solid strip, so broken walls can fly past behind it. */
 .ar-hud {
+  z-index: 1;
   grid-area: hud;
   display: grid;
   gap: 0.25rem;
+  margin: 0 -0.75rem;
+  padding: 0.25rem 0.75rem 0.4rem;
+  color: var(--ar-key);
+  background: var(--ar-line);
+}
+
+.ar-hud .ar-bricks span,
+.ar-hud .ar-track-bar {
+  background: #453c2b;
+  border-color: #453c2b;
+}
+
+.ar-hud .ar-tool {
+  color: var(--ar-key);
 }
 
 .ar-hud-round {
@@ -127,8 +141,7 @@
 }
 
 .ar-tool[data-asking="true"] {
-  color: var(--ar-key);
-  background: var(--ar-line);
+  background: #8f1024;
 }
 
 .ar-score {
@@ -220,6 +233,7 @@
 }
 
 .ar-combo {
+  color: var(--ar-key);
   display: flex;
   align-items: flex-end;
   gap: 0.4rem;
@@ -236,12 +250,12 @@
 
 .ar-callout {
   z-index: 1;
+  color: #ffe045;
   display: grid;
   grid-area: side;
-  align-self: center;
+  align-self: start;
   justify-self: end;
-  justify-items: end;
-  gap: 0.3rem;
+  margin-top: 0.1rem;
   font-size: 1.6rem;
   transform-origin: 100% 50%;
   pointer-events: none;
@@ -249,7 +263,13 @@
 }
 
 .ar-points {
+  z-index: 1;
   display: flex;
+  grid-area: side;
+  align-self: end;
+  justify-self: end;
+  pointer-events: none;
+  animation: ar-callout 1.5s 0.05s both;
   gap: 0.3rem;
   font-size: 0.95rem;
   line-height: 1;
@@ -271,6 +291,7 @@
 }
 
 .ar-countdown {
+  color: #ff6a3d;
   font-size: 3.25rem;
   transform-origin: 80% 50%;
   animation: ar-slam 0.3s backwards cubic-bezier(0.2, 1.5, 0.4, 1);
@@ -360,11 +381,11 @@
 }
 
 .ar-wall[data-material="concrete"] {
-  background-color: color-mix(in srgb, var(--ar-wall) 68%, #cdc6b6);
+  background-color: color-mix(in srgb, var(--ar-wall) 88%, #ffffff);
 }
 
 .ar-wall[data-material="steel"] {
-  background-color: color-mix(in srgb, var(--ar-wall) 58%, #b4cbd9);
+  background-color: color-mix(in srgb, var(--ar-wall) 80%, #9fd0f0);
 }
 
 .arcade[data-level="4"][data-theme="light"] .ar-wall-area .ar-wall {
@@ -786,6 +807,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The title and the summary wait for the count. */
+.ar-result .ar-heading > .ar-block,
+.ar-result-text,
+.ar-stats {
+  transition:
+    opacity 0.2s,
+    transform 0.45s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.ar-result[data-counted="false"] .ar-heading > .ar-block {
+  opacity: 0;
+  transform: scale(2.2) rotate(-5deg);
+}
+
+.ar-result[data-counted="false"] .ar-result-text,
+.ar-result[data-counted="false"] .ar-stats {
+  opacity: 0;
+  transform: translateY(1.5rem);
+}
+
 .ar-result-text {
   max-width: 40rem;
   text-wrap: balance;
@@ -837,14 +878,24 @@
     grid-template: auto minmax(20rem, 1fr) / minmax(0, 1fr) minmax(0, 2.5fr) minmax(0, 1.05fr);
     grid-template-areas: "hud hud hud" "side wall answer";
     gap: 1rem clamp(1rem, 2vw, 3rem);
-    padding: 1rem clamp(1.5rem, 3vw, 5rem) 1.75rem;
+    padding: 0 clamp(1.5rem, 3vw, 5rem) 1.75rem;
+  }
+
+  .ar-hud {
+    margin: 0 calc(-1 * clamp(1.5rem, 3vw, 5rem));
+    padding: 0.5rem clamp(1.5rem, 3vw, 5rem) 0.75rem;
   }
 
   .ar-hud-round {
     gap: 1rem;
   }
 
-  .ar-label {
+  .ar-block-edge {
+  stroke: var(--ar-line);
+  stroke-width: 3.4;
+}
+
+.ar-label {
     font-size: clamp(0.95rem, 1.1vw, 1.5rem);
   }
 
@@ -901,22 +952,25 @@
     grid-area: wall;
     align-self: start;
     justify-self: center;
-    justify-items: center;
-    gap: 0.6rem;
-    font-size: clamp(3rem, 8svh, 7rem);
+    margin-top: 0;
+    font-size: clamp(2.6rem, 7svh, 6rem);
     transform-origin: 50% 50%;
   }
 
   .ar-callout[data-kind="level"],
   .ar-callout[data-kind="star"] {
-    font-size: clamp(3.4rem, 9.5svh, 8.5rem);
+    font-size: clamp(2.8rem, 7.6svh, 7rem);
   }
 
   .ar-points {
-    font-size: clamp(1.2rem, 2.6svh, 2.2rem);
+    align-self: end;
+    justify-self: start;
+    margin-bottom: 14%;
+    font-size: clamp(1.2rem, 2.8svh, 2.4rem);
   }
 
   .ar-countdown {
+  color: #ff6a3d;
     font-size: clamp(8rem, 22svh, 15rem);
     transform-origin: 20% 50%;
   }

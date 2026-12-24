@@ -15,7 +15,7 @@ const slam = "cubic-bezier(.2,1.6,.4,1)";
 
 export class Director {
   private scene: Scene | null = null;
-  /** The element that shakes. */
+  /** Holds the parts that shake, marked with data-shakes. Keys and texts stand still. */
   private stage: HTMLElement | null = null;
 
   constructor(
@@ -23,7 +23,7 @@ export class Director {
     private readonly reduced: boolean,
   ) {}
 
-  /** Takes over a scene and the element that shakes with it; returns the way back. */
+  /** Takes over a scene and the stage around it; returns the way back. */
   attach(scene: Scene, stage: HTMLElement): () => void {
     this.scene = scene;
     this.stage = stage;
@@ -130,14 +130,14 @@ export class Director {
   }
 
   private shake(px: number, ms: number): void {
-    const { stage } = this;
-    if (!stage) return;
     const frames = Array.from({ length: 7 }, (_, i): Keyframe => {
       const left = 1 - i / 6;
       const side = i % 2 === 0 ? 1 : -1;
       return { transform: `translate(${(side * px * left).toFixed(1)}px, ${(-side * px * 0.6 * left).toFixed(1)}px)` };
     });
-    this.animate(stage, [...frames, { transform: "none" }], ms, { easing: "linear" });
+    for (const el of this.stage?.querySelectorAll("[data-shakes]") ?? []) {
+      this.animate(el, [...frames, { transform: "none" }], ms, { easing: "linear" });
+    }
   }
 
   private animate(el: Element, frames: Keyframe[], duration: number, options: KeyframeAnimationOptions = {}): void {
