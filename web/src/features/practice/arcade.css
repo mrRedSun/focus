@@ -779,9 +779,12 @@
   text-align: left;
 }
 
+/* On the dark of the score bar: earned stars have the colour of the daylight. */
 .ar-result-stars {
   display: flex;
   gap: clamp(0.25rem, 1.2vw, 1.25rem);
+  padding: 0.5rem 0.8rem;
+  background: var(--ar-line);
 }
 
 .ar-result-stars span {
