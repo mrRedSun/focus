@@ -134,7 +134,7 @@ func TestRoundsGrantsAndFacts(t *testing.T) {
 	next := got
 	next.Seq, next.State, next.Status, next.FinishedAt = 2, []byte(`{"seq":2}`), domain.RoundWon, t0.Add(time.Minute)
 	grant := &domain.Grant{Person: p.ID, Group: groups[0].ID, RoundID: "a1", CreatedAt: t0, Start: t0, Until: t0.Add(3 * time.Minute)}
-	fact := domain.FactStat{Fact: "3x7", Attempts: 1, Streak: 1, TotalMS: 2000, LastAt: t0}
+	fact := domain.FactStat{Game: "multiplication", Fact: "3x7", Attempts: 1, Streak: 1, TotalMS: 2000, LastAt: t0}
 	granted, err := s.SaveAnswer(ctx, AnswerCommit{Round: next, PrevSeq: 1, Fact: fact, Grant: grant, MaxGrants: 1, GrantsSince: t0.Add(-time.Hour)})
 	if err != nil || !granted {
 		t.Fatalf("granted %v err %v", granted, err)

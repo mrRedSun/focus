@@ -39,7 +39,7 @@ type GameStore interface {
 type Kicker interface{ Kick() }
 
 // Games runs practice rounds. The server picks the questions and checks
-// every answer; the browser only sees the current prompt. A won round that
+// every answer; the browser only sees the current question. A won round that
 // was started during a block of an enforced group lifts that block for the
 // group's reward minutes (an exception to the block, never past its end),
 // at most the group's rounds per quota day.
@@ -47,7 +47,7 @@ type Games struct {
 	store  GameStore
 	quotas QuotaStates
 	runner Kicker
-	games  map[string]game.Game
+	games  []game.Game // in display order
 	loc    *time.Location
 	log    *slog.Logger
 	now    func() time.Time
@@ -59,11 +59,7 @@ type Games struct {
 // NewGames returns the games service; seed seeds the question choice.
 func NewGames(s GameStore, q QuotaStates, r Kicker, games []game.Game, loc *time.Location, log *slog.Logger,
 	now func() time.Time, seed uint64) *Games {
-	m := make(map[string]game.Game, len(games))
-	for _, g := range games {
-		m[g.Name()] = g
-	}
-	return &Games{store: s, quotas: q, runner: r, games: m, loc: loc, log: log, now: now, rng: mrand.New(mrand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
+	return &Games{store: s, quotas: q, runner: r, games: games, loc: loc, log: log, now: now, rng: mrand.New(mrand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
 }
 
 // Why a round would earn nothing.
@@ -101,11 +97,17 @@ type RoundView struct {
 	Status   domain.RoundStatus
 	Rewarded bool
 	Seq      int
-	Prompt   string
-	Correct  int
-	Total    int
-	Answered int
-	Wrong    int
+	// QuestionGame, Kind, Prompt, Options and HasImage describe the current
+	// question; they are empty when the round is over.
+	QuestionGame string
+	Kind         game.Kind
+	Prompt       string
+	Options      []string
+	HasImage     bool
+	Correct      int
+	Total        int
+	Answered     int
+	Wrong        int
 	// Retry is how many missed questions still wait to be answered right.
 	Retry     int
 	ExpiresAt time.Time
@@ -113,7 +115,7 @@ type RoundView struct {
 
 // MasteryCell is a person's level for one fact.
 type MasteryCell struct {
-	Fact     string
+	Fact     game.Fact
 	Level    game.Level
 	Attempts int
 	Wrong    int
@@ -121,11 +123,26 @@ type MasteryCell struct {
 }
 
 // GameStatus is the game page: whether a round would earn minutes, the
-// round in progress and the mastery of every fact.
+// round of this game in progress and the mastery of every fact.
 type GameStatus struct {
 	Eligibility Eligibility
 	Active      *RoundView
 	Mastery     []MasteryCell
+}
+
+// GameProgress counts the facts of a game by how well they are known.
+type GameProgress struct {
+	Name   string
+	Total  int
+	Levels map[game.Level]int
+}
+
+// GamesOverview is the game picker: whether a round would earn minutes, the
+// round of any game in progress and the progress in every game.
+type GamesOverview struct {
+	Eligibility Eligibility
+	Active      *RoundView
+	Games       []GameProgress
 }
 
 // AnswerResult is the outcome of one answer.
@@ -133,7 +150,7 @@ type AnswerResult struct {
 	Correct bool
 	// Prompt and Expected are the answered question and its answer.
 	Prompt   string
-	Expected int
+	Expected string
 	Won      bool
 	Round    RoundView
 	// Grant is set when the win lifted the block.
@@ -143,11 +160,97 @@ type AnswerResult struct {
 }
 
 func (g *Games) game(name string) (game.Game, error) {
-	gm, ok := g.games[name]
-	if !ok {
-		return nil, fmt.Errorf("game %q: %w", name, domain.ErrNotFound)
+	for _, gm := range g.games {
+		if gm.Name() == name {
+			return gm, nil
+		}
 	}
-	return gm, nil
+	return nil, fmt.Errorf("game %q: %w", name, domain.ErrNotFound)
+}
+
+// Overview returns the game picker for a person and, optionally, the
+// blocked group a round would earn minutes for.
+func (g *Games) Overview(ctx context.Context, person domain.PersonID, group *domain.GroupID) (GamesOverview, error) {
+	el, active, err := g.situation(ctx, person, group)
+	if err != nil {
+		return GamesOverview{}, err
+	}
+	out := GamesOverview{Eligibility: el}
+	if active != nil {
+		v, err := g.view(*active)
+		if err != nil {
+			return GamesOverview{}, err
+		}
+		out.Active = &v
+	}
+	own := map[string]GameProgress{}
+	for _, gm := range g.games {
+		if own[gm.Name()], err = g.progress(ctx, person, gm); err != nil {
+			return GamesOverview{}, err
+		}
+	}
+	for _, gm := range g.games {
+		sum := GameProgress{Name: gm.Name(), Levels: map[game.Level]int{}}
+		for _, src := range gm.Sources() {
+			sum.Total += own[src].Total
+			for level, n := range own[src].Levels {
+				sum.Levels[level] += n
+			}
+		}
+		out.Games = append(out.Games, sum)
+	}
+	return out, nil
+}
+
+// progress counts a game's own facts by level.
+func (g *Games) progress(ctx context.Context, person domain.PersonID, gm game.Game) (GameProgress, error) {
+	p := GameProgress{Name: gm.Name(), Levels: map[game.Level]int{}}
+	cells, err := g.mastery(ctx, person, gm)
+	for _, c := range cells {
+		p.Total++
+		p.Levels[c.Level]++
+	}
+	return p, err
+}
+
+// mastery grades every fact of a game.
+func (g *Games) mastery(ctx context.Context, person domain.PersonID, gm game.Game) ([]MasteryCell, error) {
+	facts := gm.Facts()
+	if len(facts) == 0 {
+		return nil, nil
+	}
+	stats, err := g.stats(ctx, person, gm.Name())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MasteryCell, 0, len(facts))
+	for _, f := range facts {
+		s := stats[f.Key]
+		out = append(out, MasteryCell{Fact: f, Level: game.MasteryOf(s), Attempts: s.Attempts, Wrong: s.Wrong, AvgMS: s.AvgMS()})
+	}
+	return out, nil
+}
+
+// situation is what a person can play for now: whether a round would earn
+// minutes for the group, and the round in progress unless a new one for the
+// group would replace it.
+func (g *Games) situation(ctx context.Context, person domain.PersonID, group *domain.GroupID) (Eligibility, *domain.GameRound, error) {
+	if err := g.checkPerson(ctx, person); err != nil {
+		return Eligibility{}, nil, err
+	}
+	now := g.now()
+	el, err := g.eligibility(ctx, person, group, now)
+	if err != nil {
+		return Eligibility{}, nil, err
+	}
+	active, err := g.active(ctx, person, now)
+	if err != nil {
+		return Eligibility{}, nil, err
+	}
+	if active != nil && replaces(el, group, *active) {
+		active = nil
+	}
+	return el, active, nil
 }
 
 // Status returns the game page for a person and, optionally, the blocked
@@ -157,39 +260,25 @@ func (g *Games) Status(ctx context.Context, name string, person domain.PersonID,
 	if err != nil {
 		return GameStatus{}, err
 	}
-	if err := g.checkPerson(ctx, person); err != nil {
-		return GameStatus{}, err
-	}
-	now := g.now()
-	el, err := g.eligibility(ctx, person, group, now)
+	el, active, err := g.situation(ctx, person, group)
 	if err != nil {
 		return GameStatus{}, err
 	}
 	out := GameStatus{Eligibility: el}
-	active, err := g.active(ctx, person, now)
-	if err != nil {
-		return GameStatus{}, err
-	}
-	if active != nil && !replaces(el, group, *active) {
-		v, err := view(*active)
+	if active != nil && active.Game == gm.Name() {
+		v, err := g.view(*active)
 		if err != nil {
 			return GameStatus{}, err
 		}
 		out.Active = &v
 	}
-	stats, err := g.stats(ctx, person, gm)
-	if err != nil {
-		return GameStatus{}, err
-	}
-	for _, f := range gm.Facts() {
-		s := stats[f]
-		out.Mastery = append(out.Mastery, MasteryCell{Fact: f, Level: game.MasteryOf(s), Attempts: s.Attempts, Wrong: s.Wrong, AvgMS: s.AvgMS()})
-	}
-	return out, nil
+	out.Mastery, err = g.mastery(ctx, person, gm)
+	return out, err
 }
 
-// Start begins a round, or returns the person's round in progress (one at
-// a time, so two rounds cannot be played in parallel for a double reward).
+// Start begins a round, or returns the person's round of this game in
+// progress (one at a time, so two rounds cannot be played in parallel for a
+// double reward). A round of another game in progress is abandoned.
 // Whether the round can earn minutes is decided now and checked again at
 // the win.
 func (g *Games) Start(ctx context.Context, name string, person domain.PersonID, group *domain.GroupID) (RoundView, error) {
@@ -210,19 +299,21 @@ func (g *Games) Start(ctx context.Context, name string, person domain.PersonID, 
 		return RoundView{}, err
 	}
 	if active != nil {
-		if !replaces(el, group, *active) {
-			return view(*active)
+		if active.Game == gm.Name() && !replaces(el, group, *active) {
+			return g.view(*active)
 		}
-		// A practice round, or one for another group, gives way to a round
-		// that can earn minutes. Only one round is ever active, so this
-		// cannot give two rewards.
+		// A round of another game gives way to this one; a practice round,
+		// or one for another group, to a round that can earn minutes. Only
+		// one round is ever active, so this cannot give two rewards.
 		if _, err := g.store.FinishRound(ctx, active.ID, domain.RoundAbandoned, now); err != nil {
 			return RoundView{}, err
 		}
 	}
-	stats, err := g.stats(ctx, person, gm)
-	if err != nil {
-		return RoundView{}, err
+	stats := game.Stats{}
+	for _, src := range gm.Sources() {
+		if stats[src], err = g.stats(ctx, person, src); err != nil {
+			return RoundView{}, err
+		}
 	}
 	g.mu.Lock()
 	items := gm.NewItems(g.rng, stats, game.RoundSize)
@@ -240,15 +331,47 @@ func (g *Games) Start(ctx context.Context, name string, person domain.PersonID, 
 		StartedAt: now, ExpiresAt: now.Add(RoundLifetime), AskedAt: now, Seq: 1, State: state,
 	}
 	if err := g.store.CreateRound(ctx, r); errors.Is(err, domain.ErrConflict) {
-		// Another request started one at the same moment: use it.
-		if active, aerr := g.active(ctx, person, now); aerr == nil && active != nil {
-			return view(*active)
+		// Another request started one at the same moment: use it if it is
+		// the same game.
+		if active, aerr := g.active(ctx, person, now); aerr == nil && active != nil && active.Game == gm.Name() {
+			return g.view(*active)
 		}
 		return RoundView{}, err
 	} else if err != nil {
 		return RoundView{}, err
 	}
-	return view(r)
+	return g.view(r)
+}
+
+// Picture returns the image of question seq of a round. Only the current
+// question of an active round has one, so it cannot be used to look at
+// questions ahead or to go through old ones.
+func (g *Games) Picture(ctx context.Context, id string, seq int) ([]byte, error) {
+	r, err := g.store.GetRound(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	round, err := decodeRound(r)
+	if err != nil {
+		return nil, err
+	}
+	it, ok := round.Current()
+	if ok && round.Seq == seq && r.Status == domain.RoundActive && g.now().Before(r.ExpiresAt) {
+		if p, ok := g.pictured(it); ok {
+			return p.Picture(it.Fact)
+		}
+	}
+	return nil, fmt.Errorf("image of question %d: %w", seq, domain.ErrNotFound)
+}
+
+// pictured returns the game that has the picture of a question.
+func (g *Games) pictured(it game.Item) (game.Pictured, bool) {
+	gm, err := g.game(it.Game)
+	if err != nil {
+		return nil, false
+	}
+	p, ok := gm.(game.Pictured)
+	return p, ok
 }
 
 // Answer checks the answer to question seq of a round. A stale seq (a
@@ -269,27 +392,23 @@ func (g *Games) Answer(ctx context.Context, id string, seq int, text string) (An
 		}
 		return AnswerResult{}, fmt.Errorf("the round expired: %w", domain.ErrConflict)
 	}
-	n, err := game.ParseAnswer(text)
-	if err != nil {
-		return AnswerResult{}, domain.Problems{"answer": err.Error()}.Err()
-	}
-	gm, err := g.game(r.Game)
+	round, err := decodeRound(r)
 	if err != nil {
 		return AnswerResult{}, err
-	}
-	var round game.Round
-	if err := json.Unmarshal(r.State, &round); err != nil {
-		return AnswerResult{}, fmt.Errorf("round %s state: %w", r.ID, err)
 	}
 	prevSeq := round.Seq
-	out, err := round.Answer(seq, n)
-	if errors.Is(err, game.ErrStale) || errors.Is(err, game.ErrFinished) {
+	g.mu.Lock()
+	out, err := round.Answer(g.rng, seq, text)
+	g.mu.Unlock()
+	switch {
+	case errors.Is(err, game.ErrStale), errors.Is(err, game.ErrFinished):
 		return AnswerResult{}, fmt.Errorf("%w: %w", err, domain.ErrConflict)
-	}
-	if err != nil {
+	case errors.Is(err, game.ErrBadAnswer), errors.Is(err, game.ErrNotAnOption):
+		return AnswerResult{}, domain.Problems{"answer": err.Error()}.Err()
+	case err != nil:
 		return AnswerResult{}, err
 	}
-	stats, err := g.stats(ctx, r.Person, gm)
+	stats, err := g.stats(ctx, r.Person, out.Item.Game)
 	if err != nil {
 		return AnswerResult{}, err
 	}
@@ -307,7 +426,7 @@ func (g *Games) Answer(ctx context.Context, id string, seq int, text string) (An
 	}
 	commit := store.AnswerCommit{
 		Round: next, PrevSeq: prevSeq,
-		Fact: domain.FactStat{Fact: stat.Fact, Attempts: stat.Attempts, Wrong: stat.Wrong, Streak: stat.Streak, TotalMS: stat.TotalMS, LastAt: stat.LastAt},
+		Fact: domain.FactStat{Game: out.Item.Game, Fact: stat.Fact, Attempts: stat.Attempts, Wrong: stat.Wrong, Streak: stat.Streak, TotalMS: stat.TotalMS, LastAt: stat.LastAt},
 	}
 	res := AnswerResult{Correct: out.Correct, Prompt: out.Item.Prompt, Expected: out.Item.Answer, Won: out.Won}
 	if out.Won && r.Rewarded && r.Group != nil {
@@ -333,7 +452,7 @@ func (g *Games) Answer(ctx context.Context, id string, seq int, text string) (An
 			res.NoReward = NoRewardCapReached
 		}
 	}
-	res.Round, err = view(next)
+	res.Round, err = g.view(next)
 	return res, err
 }
 
@@ -445,8 +564,8 @@ func (g *Games) active(ctx context.Context, person domain.PersonID, now time.Tim
 	return &r, nil
 }
 
-func (g *Games) stats(ctx context.Context, person domain.PersonID, gm game.Game) (map[string]game.Stat, error) {
-	rows, err := g.store.FactStats(ctx, person, gm.Name())
+func (g *Games) stats(ctx context.Context, person domain.PersonID, gameName string) (map[string]game.Stat, error) {
+	rows, err := g.store.FactStats(ctx, person, gameName)
 	if err != nil {
 		return nil, err
 	}
@@ -478,10 +597,18 @@ func replaces(el Eligibility, group *domain.GroupID, active domain.GameRound) bo
 	return !active.Rewarded || active.Group == nil || *active.Group != *group
 }
 
-func view(r domain.GameRound) (RoundView, error) {
+func decodeRound(r domain.GameRound) (game.Round, error) {
 	var round game.Round
 	if err := json.Unmarshal(r.State, &round); err != nil {
-		return RoundView{}, fmt.Errorf("round %s state: %w", r.ID, err)
+		return round, fmt.Errorf("round %s state: %w", r.ID, err)
+	}
+	return round, nil
+}
+
+func (g *Games) view(r domain.GameRound) (RoundView, error) {
+	round, err := decodeRound(r)
+	if err != nil {
+		return RoundView{}, err
 	}
 	v := RoundView{
 		ID: r.ID, Game: r.Game, Group: r.Group, Status: r.Status, Rewarded: r.Rewarded, Seq: round.Seq,
@@ -489,7 +616,8 @@ func view(r domain.GameRound) (RoundView, error) {
 		ExpiresAt: r.ExpiresAt,
 	}
 	if it, ok := round.Current(); ok && r.Status == domain.RoundActive {
-		v.Prompt = it.Prompt
+		v.QuestionGame, v.Kind, v.Prompt, v.Options = it.Game, it.Kind, it.Prompt, it.Options
+		_, v.HasImage = g.pictured(it)
 	}
 	return v, nil
 }

@@ -3,33 +3,56 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
+	"github.com/mrRedSun/focus/internal/game"
 	"github.com/mrRedSun/focus/internal/service"
 )
 
 type roundDTO struct {
-	ID        string             `json:"id"`
-	Game      string             `json:"game"`
-	GroupID   *domain.GroupID    `json:"group_id"`
-	Status    domain.RoundStatus `json:"status"`
-	Rewarded  bool               `json:"rewarded"`
-	Seq       int                `json:"seq"`
-	Prompt    string             `json:"prompt"`
-	Correct   int                `json:"correct"`
-	Total     int                `json:"total"`
-	Answered  int                `json:"answered"`
-	Wrong     int                `json:"wrong"`
-	Retry     int                `json:"retry"`
-	ExpiresAt string             `json:"expires_at"`
+	ID       string             `json:"id"`
+	Game     string             `json:"game"`
+	GroupID  *domain.GroupID    `json:"group_id"`
+	Status   domain.RoundStatus `json:"status"`
+	Rewarded bool               `json:"rewarded"`
+	Seq      int                `json:"seq"`
+	// The current question; empty when the round is over.
+	QuestionGame string    `json:"question_game"`
+	Kind         game.Kind `json:"kind"`
+	Prompt       string    `json:"prompt"`
+	Options      []string  `json:"options"`
+	Image        *string   `json:"image"`
+
+	Correct   int    `json:"correct"`
+	Total     int    `json:"total"`
+	Answered  int    `json:"answered"`
+	Wrong     int    `json:"wrong"`
+	Retry     int    `json:"retry"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 func toRound(v service.RoundView) roundDTO {
-	return roundDTO{
-		ID: v.ID, Game: v.Game, GroupID: v.Group, Status: v.Status, Rewarded: v.Rewarded, Seq: v.Seq, Prompt: v.Prompt,
+	out := roundDTO{
+		ID: v.ID, Game: v.Game, GroupID: v.Group, Status: v.Status, Rewarded: v.Rewarded, Seq: v.Seq,
+		QuestionGame: v.QuestionGame, Kind: v.Kind, Prompt: v.Prompt, Options: append([]string{}, v.Options...),
 		Correct: v.Correct, Total: v.Total, Answered: v.Answered, Wrong: v.Wrong, Retry: v.Retry, ExpiresAt: v.ExpiresAt.UTC().Format(time.RFC3339),
 	}
+	if v.HasImage {
+		url := fmt.Sprintf("/api/games/rounds/%s/questions/%d/image", v.ID, v.Seq)
+		out.Image = &url
+	}
+	return out
+}
+
+// toActive is the round in progress, null without one.
+func toActive(v *service.RoundView) *roundDTO {
+	if v == nil {
+		return nil
+	}
+	d := toRound(*v)
+	return &d
 }
 
 type eligibilityDTO struct {
@@ -42,8 +65,33 @@ type eligibilityDTO struct {
 	BlockedUntil *string `json:"blocked_until"`
 }
 
+func toEligibility(e service.Eligibility) eligibilityDTO {
+	return eligibilityDTO{
+		Rewardable: e.Rewardable, Reason: e.Reason, GroupName: e.GroupName, RewardMin: e.RewardMin,
+		RoundsToday: e.RoundsToday, MaxRounds: e.MaxRounds, BlockedUntil: ts(e.BlockedUntil),
+	}
+}
+
+type gameProgressDTO struct {
+	Name     string `json:"name"`
+	Total    int    `json:"total"`
+	New      int    `json:"new"`
+	Learning int    `json:"learning"`
+	Good     int    `json:"good"`
+	Mastered int    `json:"mastered"`
+}
+
+type gamesOverviewDTO struct {
+	Eligibility eligibilityDTO    `json:"eligibility"`
+	Active      *roundDTO         `json:"active"`
+	Games       []gameProgressDTO `json:"games"`
+}
+
 type masteryDTO struct {
 	Fact     string `json:"fact"`
+	Label    string `json:"label"`
+	Answer   string `json:"answer"`
+	Region   string `json:"region"`
 	Level    string `json:"level"`
 	Attempts int    `json:"attempts"`
 	Wrong    int    `json:"wrong"`
@@ -74,7 +122,7 @@ type grantDTO struct {
 type answerDTO struct {
 	Correct  bool      `json:"correct"`
 	Prompt   string    `json:"prompt"`
-	Expected int       `json:"expected"`
+	Expected string    `json:"expected"`
 	Won      bool      `json:"won"`
 	Round    roundDTO  `json:"round"`
 	Grant    *grantDTO `json:"grant"`
@@ -101,36 +149,51 @@ func roundID(r *http.Request) (string, error) {
 	return id, nil
 }
 
-func (a *api) gameStatus(w http.ResponseWriter, r *http.Request) {
+// player reads who plays and, optionally, for which blocked group.
+func player(r *http.Request) (domain.PersonID, *domain.GroupID, error) {
 	person, err := queryID(r, "person")
 	if err != nil {
-		writeError(w, r, err)
-		return
+		return 0, nil, err
 	}
 	group, err := optionalGroup(r)
+	return domain.PersonID(person), group, err
+}
+
+func (a *api) gamesOverview(w http.ResponseWriter, r *http.Request) {
+	person, group, err := player(r)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	st, err := a.svc.Games.Status(r.Context(), r.PathValue("game"), domain.PersonID(person), group)
+	ov, err := a.svc.Games.Overview(r.Context(), person, group)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	e := st.Eligibility
-	out := gameStatusDTO{
-		Eligibility: eligibilityDTO{
-			Rewardable: e.Rewardable, Reason: e.Reason, GroupName: e.GroupName, RewardMin: e.RewardMin,
-			RoundsToday: e.RoundsToday, MaxRounds: e.MaxRounds, BlockedUntil: ts(e.BlockedUntil),
-		},
-		Mastery: []masteryDTO{},
+	out := gamesOverviewDTO{Eligibility: toEligibility(ov.Eligibility), Active: toActive(ov.Active), Games: []gameProgressDTO{}}
+	for _, g := range ov.Games {
+		out.Games = append(out.Games, gameProgressDTO{
+			Name: g.Name, Total: g.Total, New: g.Levels[game.LevelNew], Learning: g.Levels[game.LevelLearning],
+			Good: g.Levels[game.LevelGood], Mastered: g.Levels[game.LevelMastered],
+		})
 	}
-	if st.Active != nil {
-		v := toRound(*st.Active)
-		out.Active = &v
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *api) gameStatus(w http.ResponseWriter, r *http.Request) {
+	person, group, err := player(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
 	}
+	st, err := a.svc.Games.Status(r.Context(), r.PathValue("game"), person, group)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out := gameStatusDTO{Eligibility: toEligibility(st.Eligibility), Active: toActive(st.Active), Mastery: []masteryDTO{}}
 	for _, c := range st.Mastery {
-		out.Mastery = append(out.Mastery, masteryDTO{Fact: c.Fact, Level: string(c.Level), Attempts: c.Attempts, Wrong: c.Wrong, AvgMS: c.AvgMS})
+		out.Mastery = append(out.Mastery, masteryDTO{Fact: c.Fact.Key, Label: c.Fact.Label, Answer: c.Fact.Answer, Region: c.Fact.Region, Level: string(c.Level), Attempts: c.Attempts, Wrong: c.Wrong, AvgMS: c.AvgMS})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -147,6 +210,35 @@ func (a *api) startRound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toRound(v))
+}
+
+// questionImage serves the picture of the current question. Nothing in the
+// response names what it shows. The browser may keep it: the address is of
+// one question of one round, and loading it ahead must not load it twice.
+func (a *api) questionImage(w http.ResponseWriter, r *http.Request) {
+	id, err := roundID(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	seq, err := pathID(r, "seq")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	img, err := a.svc.Games.Picture(r.Context(), id, int(seq))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "image/svg+xml")
+	h.Set("Content-Length", strconv.Itoa(len(img)))
+	h.Set("Cache-Control", fmt.Sprintf("private, max-age=%d", int(service.RoundLifetime.Seconds())))
+	// Opened on its own, an SVG is a document: it may not load or run
+	// anything.
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox")
+	_, _ = w.Write(img)
 }
 
 func (a *api) answerRound(w http.ResponseWriter, r *http.Request) {
