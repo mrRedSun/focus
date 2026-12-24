@@ -6,7 +6,7 @@ import type { Material } from "../game/stages";
 import { blastWall, burst, confetti, drawChunk, drawParticle, stepChunk, stepParticle, swarm, type Blast, type Chunk, type Particle } from "./bodies";
 import { css, mix, parseHex, type Rgb } from "./color";
 import type { Palette, Theme } from "./palettes";
-import { drawBlades, drawGate, drawStreaks, drawTunnel, gateEnd, gateStart, newStreak, shapes, type Streak, type TunnelView } from "./tunnel";
+import { drawBlades, drawStreaks, drawTunnel, newStreak, shapes, type Streak, type TunnelView } from "./tunnel";
 
 /** What the scene looks like now; changes glide, they do not jump. */
 export interface Mood {
@@ -58,7 +58,6 @@ export class Scene {
   private time = 0;
   private chunks: Chunk[] = [];
   private particles: Particle[] = [];
-  private gate: { z: number; color: Rgb } | null = null;
   private readonly streaks: Streak[] = Array.from({ length: 70 }, () => newStreak(Math.random, Math.random() * 11));
 
   constructor(
@@ -109,13 +108,6 @@ export class Scene {
     this.chunks.push(...blastWall(b, Math.random));
     this.sparks(b.from, 26 + b.power * 16, 700 + b.power * 260);
     this.boost = 2 + b.power * 1.2;
-    this.wake();
-  }
-
-  /** A frame in this colour rushes past: something new begins. */
-  passGate(color: string): void {
-    if (this.still) return;
-    this.gate = { z: gateStart, color: parseHex(color) };
     this.wake();
   }
 
@@ -246,10 +238,6 @@ export class Scene {
       if (s.z < -1.2) this.streaks[i] = newStreak(Math.random);
       else if (s.z > 12) this.streaks[i] = newStreak(Math.random, -0.8);
     });
-    if (this.gate) {
-      this.gate.z -= 15 * dt;
-      if (this.gate.z < gateEnd) this.gate = null;
-    }
     this.chunks = this.chunks.filter((c) => stepChunk(c, dt));
     this.particles = this.particles.filter((p) => stepParticle(p, dt));
   }
@@ -260,7 +248,6 @@ export class Scene {
       this.mood.running ||
       this.chunks.length > 0 ||
       this.particles.length > 0 ||
-      this.gate !== null ||
       Math.abs(this.speed) + Math.abs(this.boost) > 0.02 ||
       Math.abs(this.open - t.open) > 0.001 ||
       Math.abs(this.beams - t.beams) > 0.02 ||
@@ -301,7 +288,6 @@ export class Scene {
     if (!this.still && this.open < 0.5) {
       drawStreaks(ctx, view, this.streaks, Math.round((shape.streaks + mood.level * 9) * (mood.calm ? 0.4 : 1)));
     }
-    if (this.gate) drawGate(ctx, view, this.gate.z, this.gate.color);
     drawBlades(ctx, view);
     for (const p of this.particles) drawParticle(ctx, p);
     for (const c of this.chunks) drawChunk(ctx, c);

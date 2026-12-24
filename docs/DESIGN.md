@@ -468,8 +468,9 @@ end
   - One tap answers a choice, so for 350 ms a new question takes no input
     when it, or the one before, is a choice: the second tap of a double tap
     is not an answer.
-  - In a mixed game each wall has the sign of its game, and a gate in the
-    game's colour passes when the game changes.
+  - In a mixed game each wall has the sign of its game, and a sound tells
+    that the game changes. Nothing else bright moves through the tunnel then:
+    on top of the flying pieces it would flash more than three times a second.
 - Flags and capitals offer four options, in a new order each time. The
   wrong ones come from the same region (from others only if it is too
   small) and in the last stage of the flags game from the six flags that look

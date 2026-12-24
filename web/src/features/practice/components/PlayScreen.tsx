@@ -3,7 +3,6 @@ import { flushSync } from "react-dom";
 import { ApiError } from "@/lib/api/client";
 import type { AnswerResult, StarStep } from "../api";
 import { useDirector } from "../effects/director-context";
-import { gameColors } from "../effects/palettes";
 import { takesInput } from "../game/input";
 import { answerPoints, dangerMs, maxSpeedPoints } from "../game/score";
 import { announcement, isLast, isReturning, turnOf, type PlaySession } from "../game/session";
@@ -140,7 +139,7 @@ export function PlayScreen({ session, steps, picture, onAnswered, onLost, onGive
     if (final) director.sound.lastWall();
   }, [final, director]);
   useEffect(() => {
-    if (visible && turn) director.turn(gameColors[turn]);
+    if (visible && turn) director.sound.turn();
   }, [visible, turn, round.seq, director]);
 
   const sign =

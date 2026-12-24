@@ -155,26 +155,6 @@ export function drawBlades(ctx: CanvasRenderingContext2D, v: TunnelView): void {
   if (v.squeeze > 0.01) drawSqueeze(ctx, v);
 }
 
-/** The depth at which a gate appears; it is gone once it has passed the player. */
-export const gateStart = 6;
-export const gateEnd = -1.1;
-
-/** A coloured frame around the whole corridor that the player flies through. */
-export function drawGate(ctx: CanvasRenderingContext2D, v: TunnelView, z: number, color: Rgb): void {
-  const outer = cornersAt(v, z);
-  const inner = outer.map(([x, y]): Point => [v.x + (x - v.x) * 0.84, v.y + (y - v.y) * 0.84]);
-  ctx.beginPath();
-  for (const frame of [outer, inner]) {
-    frame.forEach(([x, y], i) => {
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-  }
-  ctx.fillStyle = css(color, 0.85);
-  ctx.fill("evenodd");
-}
-
 export interface Streak {
   face: number;
   /** Position across the face, 0 to 1. */
