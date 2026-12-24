@@ -663,14 +663,6 @@
   font-size: 0.5em;
 }
 
-@media (orientation: landscape) {
-  .ar-start .ar-title-wall {
-    flex-direction: row;
-    justify-content: center;
-    gap: 0.6em;
-  }
-}
-
 .ar-title-wall p {
   position: relative;
   font-size: clamp(1.05rem, 2.4svh, 1.6rem);
