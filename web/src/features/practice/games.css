@@ -22,7 +22,7 @@
 }
 
 .ar-picker-area {
-  width: min(100%, 100rem);
+  width: min(100%, 135rem, 175svh);
 }
 
 .ar-picker {
@@ -162,12 +162,25 @@
     gap: clamp(1rem, 2vw, 2.5rem);
   }
 
+  .ar-picker-area {
+    padding: 0 1rem;
+  }
+
   .ar-pitch {
     font-size: clamp(1.1rem, 2.4svh, 1.6rem);
   }
 
   .ar-pick-waiting {
     font-size: 1rem;
+  }
+
+  .ar-start .ar-start-text {
+    font-size: clamp(1rem, 1.9svh, 1.6rem);
+  }
+
+  .ar-start .ar-ladder .ar-star {
+    width: clamp(2.2rem, 4.4svh, 4rem);
+    margin: 0 auto;
   }
 }
 
@@ -272,7 +285,7 @@
   left: -4px;
   z-index: 1;
   padding: 0.4em 0.55em;
-  font-size: min(8cqh, 2.4rem);
+  font-size: min(6cqh, 1.5rem);
   color: var(--ar-line);
   background: var(--ar-game);
   border: 4px solid var(--ar-line);
@@ -280,16 +293,53 @@
 }
 
 .ar-turn[data-turned="true"] {
-  font-size: min(12cqh, 3.8rem);
+  font-size: min(8cqh, 2rem);
   animation: ar-slam 0.4s 0.12s backwards cubic-bezier(0.2, 1.7, 0.4, 1);
 }
 
+/* It stands where the first hint is. */
+@media (max-width: 63.99rem) {
+  .ar-play[data-holding="false"]:has(.ar-turn) .ar-broken {
+    visibility: hidden;
+  }
+}
+
+/* Room for the sign. */
+.ar-play:has(.ar-turn) .ar-approach {
+  max-height: 88cqh;
+}
+
+/* Below the wall, because callouts appear above it. */
+@media (min-width: 64rem) {
+  .ar-turn {
+    top: 100%;
+    bottom: auto;
+    left: -6px;
+    font-size: min(5.5cqh, 3rem);
+    border-width: 6px;
+    transform-origin: 0 0;
+  }
+
+  .ar-turn[data-turned="true"] {
+    font-size: min(7cqh, 4rem);
+  }
+}
+
 /* ---- Four options ---- */
+
+.ar-points b {
+  white-space: nowrap;
+}
+
 
 .ar-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
+}
+
+/* It holds the focus for the keys 1 to 4; there is nothing to point at. */
+.arcade .ar-options:focus-visible {
   outline: none;
 }
 
@@ -339,14 +389,17 @@
 .ar-option[data-state="right"] kbd,
 .ar-option[data-state="wrong"] kbd {
   position: absolute;
-  top: 0.15rem;
-  right: 0.2rem;
+  top: -3px;
+  right: -3px;
   display: block;
+  padding: 2px;
+  color: var(--ar-key);
+  background: var(--ar-line);
 }
 
 .ar-option svg {
-  width: 1.2rem;
-  height: 1.2rem;
+  width: 1.05rem;
+  height: 1.05rem;
   stroke-width: 4;
 }
 
@@ -362,8 +415,8 @@
   max-width: 100%;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.35rem 0.6rem;
-  font-size: 1rem;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.95rem;
   line-height: 1.1;
 }
 
@@ -395,6 +448,7 @@
   .ar-option span {
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0.7em;
+    justify-items: start;
     padding: 0 0.7em 0 0;
     text-align: left;
   }

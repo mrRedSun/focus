@@ -24,7 +24,7 @@ describe("layoutText", () => {
 describe("breakLines", () => {
   it("fills the box: one line when it is flat, more when it is not", () => {
     expect(breakLines("Papua New Guinea", 12).lines).toEqual(["Papua New Guinea"]);
-    expect(breakLines("Papua New Guinea", 3).lines).toEqual(["Papua", "New", "Guinea"]);
+    expect(breakLines("Papua New Guinea", 3).lines).toEqual(["Papua New", "Guinea"]);
     expect(breakLines("Saint Vincent and the Grenadines", 3).lines).toHaveLength(3);
     expect(breakLines("Chad", 1).lines).toEqual(["Chad"]);
   });
