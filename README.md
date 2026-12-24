@@ -9,7 +9,7 @@ their devices, and compares that with a daily or rolling quota.
 measures and shows what it *would* block. A group switched to **enforce**
 on the Groups page is blocked on the router for the person's devices once
 their quota is used (exact addresses of the group only, never a whole CDN),
-and a won practice round (multiplication, flags, capitals or a mix) earns a
+and a good practice round (multiplication, flags, capitals or a mix) earns a
 few minutes of break: on the Today page that is the only way to lift a block. The approved design is
 [docs/DESIGN.md](docs/DESIGN.md), including the decisions taken while
 building each phase. The dashboard's **About** page explains the same in plain
@@ -124,9 +124,10 @@ catalogue change.
 
 - The quota's own end: the next reset of a daily quota, or the end of a
   rolling block.
-- An earned break: winning a practice round of any game lifts the block for the
+- An earned break: a practice round of any game lifts the block for up to the
   group's reward minutes (default 5, at most the group's rewarded rounds per
-  day, default 5), then it returns. This is the only way to lift a block from
+  day, default 5), then it returns. The score of its three timed stages
+  decides how much: each of five stars is a fifth of the reward. This is the only way to lift a block from
   the Today page.
 - An admin switches the group to shadow on the Groups page. A change to the
   group's quota or to the person's devices is also evaluated at once and can
