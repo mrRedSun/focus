@@ -78,20 +78,25 @@ func (f *gameFixture) current(t *testing.T, id string) (int, string) {
 	return seq, it.Answer
 }
 
+// wrongText is an answer that counts and is not right.
+func wrongText(it game.Item) string {
+	for _, o := range it.Options {
+		if o != it.Answer {
+			return o
+		}
+	}
+	return "0"
+}
+
 func (f *gameFixture) answer(t *testing.T, id string, wrong bool) AnswerResult {
 	t.Helper()
 	seq, it := f.question(t, id)
 	text := it.Answer
 	if wrong {
-		text = "0"
-		for _, o := range it.Options {
-			if o != it.Answer {
-				text = o
-			}
-		}
+		text = wrongText(it)
 	}
-	f.now = f.now.Add(2 * time.Second)
-	res, err := f.g.Answer(context.Background(), id, seq, text)
+	f.now = f.now.Add(500 * time.Millisecond) // fast enough for all stars
+	res, err := f.g.Answer(context.Background(), id, Answer{Seq: seq, Text: text})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +119,7 @@ func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
 	f := newGameFixture(t)
 	ctx := context.Background()
 	st, err := f.g.Status(ctx, "multiplication", f.person.ID, groupPtr(f.reddit.ID))
-	if err != nil || !st.Eligibility.Rewardable || st.Eligibility.RewardMin != 5 || st.Eligibility.MaxRounds != 5 || len(st.Mastery) != 55 {
+	if err != nil || !st.Eligibility.Rewardable || st.Eligibility.RewardMin != 5 || st.Eligibility.MaxRounds != 5 || len(st.Mastery) != 132 {
 		t.Fatalf("status = %+v %v", st.Eligibility, err)
 	}
 	v := f.start(t, groupPtr(f.reddit.ID))
@@ -164,23 +169,23 @@ func TestCheatingAttemptsChangeNothing(t *testing.T) {
 		t.Fatalf("second start = %s, want %s", again.ID, v.ID)
 	}
 	seq, ans := f.current(t, v.ID)
-	if _, err := f.g.Answer(ctx, v.ID, seq+1, ans); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, v.ID, Answer{Seq: seq + 1, Text: ans}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("answer to a future question: %v", err)
 	}
-	if _, err := f.g.Answer(ctx, v.ID, seq, "not a number"); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := f.g.Answer(ctx, v.ID, Answer{Seq: seq, Text: "not a number"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("garbage: %v", err)
 	}
 	if s2, _ := f.current(t, v.ID); s2 != seq {
 		t.Fatal("a refused answer moved the round on")
 	}
-	if _, err := f.g.Answer(ctx, v.ID, seq, ans); err != nil {
+	if _, err := f.g.Answer(ctx, v.ID, Answer{Seq: seq, Text: ans}); err != nil {
 		t.Fatal(err)
 	}
 	// Replaying the same request is refused.
-	if _, err := f.g.Answer(ctx, v.ID, seq, ans); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, v.ID, Answer{Seq: seq, Text: ans}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("replay: %v", err)
 	}
-	if _, err := f.g.Answer(ctx, "00000000000000000000000000000000", 1, "9"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := f.g.Answer(ctx, "00000000000000000000000000000000", Answer{Seq: 1, Text: "9"}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown round: %v", err)
 	}
 	res := f.win(t, v.ID)
@@ -188,7 +193,7 @@ func TestCheatingAttemptsChangeNothing(t *testing.T) {
 		t.Fatal("no grant")
 	}
 	// A finished round takes no more answers and earns nothing again.
-	if _, err := f.g.Answer(ctx, v.ID, res.Round.Seq, "1"); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, v.ID, Answer{Seq: res.Round.Seq, Text: "1"}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("answer after the win: %v", err)
 	}
 	if grants, _ := f.s.Grants(ctx, f.now); len(grants) != 1 {
@@ -209,7 +214,7 @@ func TestRoundsExpireAndCanBeAbandoned(t *testing.T) {
 	v := f.start(t, groupPtr(f.reddit.ID))
 	seq, ans := f.current(t, v.ID)
 	f.now = f.now.Add(RoundLifetime)
-	if _, err := f.g.Answer(ctx, v.ID, seq, ans); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, v.ID, Answer{Seq: seq, Text: ans}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("expired: %v", err)
 	}
 	if r, _ := f.s.GetRound(ctx, v.ID); r.Status != domain.RoundExpired {
@@ -223,7 +228,7 @@ func TestRoundsExpireAndCanBeAbandoned(t *testing.T) {
 		t.Fatal(err)
 	}
 	seq, ans = f.current(t, w.ID)
-	if _, err := f.g.Answer(ctx, w.ID, seq, ans); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, w.ID, Answer{Seq: seq, Text: ans}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("abandoned: %v", err)
 	}
 	if err := f.g.Abandon(ctx, w.ID); !errors.Is(err, domain.ErrConflict) {
@@ -342,7 +347,7 @@ func TestGrantForCapsAtTheBlockEnd(t *testing.T) {
 	// The quota is still used up just before the reset (the fixture's
 	// minutes count for the day that ends at 03:00 UTC).
 	r := domain.GameRound{ID: "r", Person: f.person.ID, Group: groupPtr(f.reddit.ID)}
-	g, _, reason, err := f.g.grantFor(context.Background(), r, f.now)
+	g, _, reason, err := f.g.grantFor(context.Background(), r, game.MaxStars(), f.now)
 	if err != nil || g == nil || reason != "" {
 		t.Fatalf("grant %+v reason %q err %v", g, reason, err)
 	}

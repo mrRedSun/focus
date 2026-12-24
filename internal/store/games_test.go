@@ -175,3 +175,35 @@ func TestRoundsGrantsAndFacts(t *testing.T) {
 		t.Fatalf("missing: %v", err)
 	}
 }
+
+func TestReplaceStateOnlyWritesOverTheStateItRead(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	p, _ := s.CreatePerson(ctx, "Sam", t0)
+	if err := s.CreateRound(ctx, round("a1", p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	replace := func(id, old, state string) bool {
+		t.Helper()
+		ok, err := s.ReplaceState(ctx, id, []byte(old), []byte(state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !replace("a1", `{"seq":1}`, `{"seq":1,"started":1}`) {
+		t.Fatal("not written")
+	}
+	if replace("a1", `{"seq":1}`, `{"seq":1,"started":2}`) || replace("a2", `{"seq":1}`, `{}`) {
+		t.Fatal("written over another state or round")
+	}
+	if r, _ := s.GetRound(ctx, "a1"); string(r.State) != `{"seq":1,"started":1}` || r.Seq != 1 {
+		t.Fatalf("round = %+v", r)
+	}
+	if _, err := s.FinishRound(ctx, "a1", domain.RoundAbandoned, t0); err != nil {
+		t.Fatal(err)
+	}
+	if replace("a1", `{"seq":1,"started":1}`, `{}`) {
+		t.Fatal("a finished round was changed")
+	}
+}

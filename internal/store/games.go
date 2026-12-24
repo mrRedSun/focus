@@ -70,6 +70,18 @@ func (s *Store) FinishRound(ctx context.Context, id string, status domain.RoundS
 	return n == 1, err
 }
 
+// ReplaceState writes a round's state if the round is still active and its
+// state is still old. It reports whether it was written.
+func (s *Store) ReplaceState(ctx context.Context, id string, old, state []byte) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE game_rounds SET state = ? WHERE id = ? AND state = ? AND status = 'active'`,
+		string(state), id, string(old))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // AnswerCommit is what one answer writes.
 type AnswerCommit struct {
 	// Round is the round after the answer; PrevSeq is the question it

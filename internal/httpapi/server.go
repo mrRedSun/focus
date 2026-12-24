@@ -63,6 +63,7 @@ func New(svc Services, opt Options) http.Handler {
 	app.HandleFunc("GET /api/games/{game}", a.gameStatus)
 	app.HandleFunc("POST /api/games/{game}/rounds", a.startRound)
 	app.HandleFunc("GET /api/games/rounds/{id}/questions/{seq}/image", a.questionImage)
+	app.HandleFunc("POST /api/games/rounds/{id}/questions/{seq}/start", a.startQuestion)
 	app.HandleFunc("POST /api/games/rounds/{id}/answers", a.answerRound)
 	app.HandleFunc("POST /api/games/rounds/{id}/abandon", a.abandonRound)
 	app.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

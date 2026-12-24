@@ -19,7 +19,7 @@ import (
 )
 
 // RoundLifetime is how long a round can be played before it expires.
-const RoundLifetime = 15 * time.Minute
+const RoundLifetime = game.Lifetime
 
 // GameStore is the persistence the games service needs.
 type GameStore interface {
@@ -31,6 +31,7 @@ type GameStore interface {
 	GetRound(ctx context.Context, id string) (domain.GameRound, error)
 	ActiveRound(ctx context.Context, person domain.PersonID) (domain.GameRound, bool, error)
 	FinishRound(ctx context.Context, id string, status domain.RoundStatus, at time.Time) (bool, error)
+	ReplaceState(ctx context.Context, id string, old, state []byte) (bool, error)
 	SaveAnswer(ctx context.Context, c store.AnswerCommit) (bool, error)
 	FactStats(ctx context.Context, person domain.PersonID, game string) ([]domain.FactStat, error)
 }
@@ -39,10 +40,11 @@ type GameStore interface {
 type Kicker interface{ Kick() }
 
 // Games runs practice rounds. The server picks the questions and checks
-// every answer; the browser only sees the current question. A won round that
-// was started during a block of an enforced group lifts that block for the
-// group's reward minutes (an exception to the block, never past its end),
-// at most the group's rounds per quota day.
+// every answer and its time; the browser only sees the current question. A
+// finished round that was started during a block of an enforced group lifts
+// that block for the part of the group's reward minutes its score gives (an
+// exception to the block, never past its end), at most the group's rounds
+// per quota day.
 type Games struct {
 	store  GameStore
 	quotas QuotaStates
@@ -69,15 +71,18 @@ const (
 	NoRewardNotBlocked = "not_blocked" // the quota is not used up
 	NoRewardCapReached = "cap_reached" // the rewarded rounds of the day are used
 	NoRewardBlockEnds  = "block_ends"  // the block ends before the reward would start
+	NoRewardLowScore   = "low_score"   // the score gives no star
 )
 
 // Eligibility says whether a round started now would earn minutes.
 type Eligibility struct {
 	Rewardable bool
 	// Reason is one of the NoReward constants when not Rewardable.
-	Reason      string
-	GroupName   string
-	RewardMin   int
+	Reason    string
+	GroupName string
+	// RewardMin is the most a round can earn.
+	RewardMin int
+	// RoundsToday counts the rounds that earned something.
 	RoundsToday int
 	// MaxRounds is 0 for no limit.
 	MaxRounds    int
@@ -88,6 +93,26 @@ type Eligibility struct {
 	// or queued) end, or now without any: where a new break would start.
 	breaksEnd time.Time
 }
+
+// StarReward is what a number of stars takes and gives.
+type StarReward struct {
+	Stars      int
+	MinPercent int
+	// Break is the whole break for that many stars, 0 without a group.
+	Break time.Duration
+}
+
+// Stars lists the steps to the whole reward, also when the round earns
+// nothing.
+func (e Eligibility) Stars() []StarReward {
+	var out []StarReward
+	for i, p := range game.StarPercents() {
+		out = append(out, StarReward{Stars: i + 1, MinPercent: p, Break: game.Earned(i+1, e.reward())})
+	}
+	return out
+}
+
+func (e Eligibility) reward() time.Duration { return time.Duration(e.RewardMin) * time.Minute }
 
 // RoundView is what the browser may know about a round.
 type RoundView struct {
@@ -104,6 +129,16 @@ type RoundView struct {
 	Prompt       string
 	Options      []string
 	HasImage     bool
+	// Clock is the time for the current question, nil when it has none.
+	Clock *game.Clock
+	// Remaining is the time left, nil while the clock has not started.
+	Remaining *time.Duration
+	// Stage counts from 1 to game.Stages.
+	Stage        int
+	StageCorrect int
+	StageTotal   int
+	Score        int
+	MaxScore     int
 	Correct      int
 	Total        int
 	Answered     int
@@ -151,12 +186,29 @@ type AnswerResult struct {
 	// Prompt and Expected are the answered question and its answer.
 	Prompt   string
 	Expected string
-	Won      bool
-	Round    RoundView
-	// Grant is set when the win lifted the block.
+	// TimedOut is set when the answer was a miss because the time was up.
+	TimedOut bool
+	// Points is what the answer gave, SpeedPoints the part for speed.
+	Points      int
+	SpeedPoints int
+	Won         bool
+	Round       RoundView
+	// Result is set when the answer finished the round.
+	Result *RoundResult
+	// Grant is set when the finished round lifted the block.
 	Grant *domain.Grant
-	// NoReward explains a rewarded round's win that earned nothing.
+	// NoReward explains a finished rewarded round that earned nothing.
 	NoReward string
+}
+
+// RoundResult is what a finished round came to.
+type RoundResult struct {
+	Score    int
+	MaxScore int
+	// Stars follow from the score, also in a practice round.
+	Stars int
+	// Earned is the length of the break really granted.
+	Earned time.Duration
 }
 
 func (g *Games) game(name string) (game.Game, error) {
@@ -226,7 +278,7 @@ func (g *Games) mastery(ctx context.Context, person domain.PersonID, gm game.Gam
 	out := make([]MasteryCell, 0, len(facts))
 	for _, f := range facts {
 		s := stats[f.Key]
-		out = append(out, MasteryCell{Fact: f, Level: game.MasteryOf(s), Attempts: s.Attempts, Wrong: s.Wrong, AvgMS: s.AvgMS()})
+		out = append(out, MasteryCell{Fact: f, Level: game.MasteryOf(s, f.Limit), Attempts: s.Attempts, Wrong: s.Wrong, AvgMS: s.AvgMS()})
 	}
 	return out, nil
 }
@@ -316,9 +368,9 @@ func (g *Games) Start(ctx context.Context, name string, person domain.PersonID, 
 		}
 	}
 	g.mu.Lock()
-	items := gm.NewItems(g.rng, stats, game.RoundSize)
+	round := game.Play(gm, g.rng, stats)
 	g.mu.Unlock()
-	state, err := json.Marshal(game.NewRound(items))
+	state, err := json.Marshal(round)
 	if err != nil {
 		return RoundView{}, err
 	}
@@ -328,7 +380,7 @@ func (g *Games) Start(ctx context.Context, name string, person domain.PersonID, 
 	}
 	r := domain.GameRound{
 		ID: id, Person: person, Group: group, Game: gm.Name(), Status: domain.RoundActive, Rewarded: el.Rewardable,
-		StartedAt: now, ExpiresAt: now.Add(RoundLifetime), AskedAt: now, Seq: 1, State: state,
+		StartedAt: now, ExpiresAt: now.Add(RoundLifetime), AskedAt: now, Seq: round.Seq, State: state,
 	}
 	if err := g.store.CreateRound(ctx, r); errors.Is(err, domain.ErrConflict) {
 		// Another request started one at the same moment: use it if it is
@@ -351,17 +403,81 @@ func (g *Games) Picture(ctx context.Context, id string, seq int) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	round, err := decodeRound(r)
+	notFound := fmt.Errorf("image of question %d: %w", seq, domain.ErrNotFound)
+	round, err := g.playable(ctx, r, g.now())
+	if errors.Is(err, domain.ErrConflict) {
+		return nil, notFound
+	}
 	if err != nil {
 		return nil, err
 	}
-	it, ok := round.Current()
-	if ok && round.Seq == seq && r.Status == domain.RoundActive && g.now().Before(r.ExpiresAt) {
+	if it, ok := round.Current(); ok && round.Seq == seq {
 		if p, ok := g.pictured(it); ok {
 			return p.Picture(it.Fact)
 		}
 	}
-	return nil, fmt.Errorf("image of question %d: %w", seq, domain.ErrNotFound)
+	return nil, notFound
+}
+
+// StartClock records that question seq of a round is on screen, which
+// starts its clock. Repeating it returns the running clock.
+func (g *Games) StartClock(ctx context.Context, id string, seq int) (RoundView, error) {
+	// A second try is needed when another request changed the round in
+	// between: it then finds the clock running or the question answered.
+	for range 3 {
+		r, err := g.store.GetRound(ctx, id)
+		if err != nil {
+			return RoundView{}, err
+		}
+		now := g.now()
+		round, err := g.playable(ctx, r, now)
+		if err != nil {
+			return RoundView{}, err
+		}
+		changed, err := round.Start(seq, now)
+		if err != nil {
+			return RoundView{}, fmt.Errorf("%w: %w", err, domain.ErrConflict)
+		}
+		if !changed {
+			return g.view(r)
+		}
+		old := r.State
+		if r.State, err = json.Marshal(round); err != nil {
+			return RoundView{}, err
+		}
+		if ok, err := g.store.ReplaceState(ctx, id, old, r.State); err != nil {
+			return RoundView{}, err
+		} else if ok {
+			return g.view(r)
+		}
+	}
+	return RoundView{}, fmt.Errorf("the round keeps changing: %w", domain.ErrConflict)
+}
+
+// playable returns the state of a round that can be played on. One whose
+// time is up, or that was started by a version with other rules, is ended.
+// All others are conflicts.
+func (g *Games) playable(ctx context.Context, r domain.GameRound, now time.Time) (game.Round, error) {
+	if r.Status != domain.RoundActive {
+		return game.Round{}, fmt.Errorf("the round is over: %w", domain.ErrConflict)
+	}
+	end := func(status domain.RoundStatus, why string) (game.Round, error) {
+		if _, err := g.store.FinishRound(ctx, r.ID, status, now); err != nil {
+			return game.Round{}, err
+		}
+		return game.Round{}, fmt.Errorf("%s: %w", why, domain.ErrConflict)
+	}
+	if !now.Before(r.ExpiresAt) {
+		return end(domain.RoundExpired, "the round expired")
+	}
+	round, err := game.ReadRound(r.State)
+	if errors.Is(err, game.ErrOutdated) {
+		return end(domain.RoundAbandoned, err.Error())
+	}
+	if err != nil {
+		return game.Round{}, fmt.Errorf("round %s state: %w", r.ID, err)
+	}
+	return round, nil
 }
 
 // pictured returns the game that has the picture of a question.
@@ -374,37 +490,38 @@ func (g *Games) pictured(it game.Item) (game.Pictured, bool) {
 	return p, ok
 }
 
-// Answer checks the answer to question seq of a round. A stale seq (a
-// replay or a second tab) and a finished or expired round are conflicts and
-// change nothing. The win is decided here, never by the browser.
-func (g *Games) Answer(ctx context.Context, id string, seq int, text string) (AnswerResult, error) {
+// Answer is a player's answer to question Seq of a round.
+type Answer struct {
+	Seq  int
+	Text string
+	// TimedOut says the clock ran out without an answer.
+	TimedOut bool
+}
+
+// Answer checks an answer. A stale Seq (a replay or a second tab) and a
+// finished or expired round are conflicts and change nothing. Time, points
+// and the end of the round are decided here, never by the browser.
+func (g *Games) Answer(ctx context.Context, id string, a Answer) (AnswerResult, error) {
 	r, err := g.store.GetRound(ctx, id)
 	if err != nil {
 		return AnswerResult{}, err
 	}
 	now := g.now()
-	if r.Status != domain.RoundActive {
-		return AnswerResult{}, fmt.Errorf("the round is over: %w", domain.ErrConflict)
-	}
-	if !now.Before(r.ExpiresAt) {
-		if _, err := g.store.FinishRound(ctx, r.ID, domain.RoundExpired, now); err != nil {
-			return AnswerResult{}, err
-		}
-		return AnswerResult{}, fmt.Errorf("the round expired: %w", domain.ErrConflict)
-	}
-	round, err := decodeRound(r)
+	round, err := g.playable(ctx, r, now)
 	if err != nil {
 		return AnswerResult{}, err
 	}
-	prevSeq := round.Seq
+	prevSeq, took := round.Seq, round.Took(r.AskedAt, now)
 	g.mu.Lock()
-	out, err := round.Answer(g.rng, seq, text)
+	out, err := round.Answer(g.rng, game.Reply{Seq: a.Seq, Text: a.Text, TimedOut: a.TimedOut, Took: took})
 	g.mu.Unlock()
 	switch {
 	case errors.Is(err, game.ErrStale), errors.Is(err, game.ErrFinished):
 		return AnswerResult{}, fmt.Errorf("%w: %w", err, domain.ErrConflict)
 	case errors.Is(err, game.ErrBadAnswer), errors.Is(err, game.ErrNotAnOption):
 		return AnswerResult{}, domain.Problems{"answer": err.Error()}.Err()
+	case errors.Is(err, game.ErrNoClock):
+		return AnswerResult{}, domain.Problems{"timed_out": err.Error()}.Err()
 	case err != nil:
 		return AnswerResult{}, err
 	}
@@ -414,7 +531,7 @@ func (g *Games) Answer(ctx context.Context, id string, seq int, text string) (An
 	}
 	stat := stats[out.Item.Fact]
 	stat.Fact = out.Item.Fact // zero for a fact never asked before
-	stat = stat.Record(out.Correct, now.Sub(r.AskedAt), now)
+	stat = stat.Record(out.Correct, took, now)
 	state, err := json.Marshal(round)
 	if err != nil {
 		return AnswerResult{}, err
@@ -428,9 +545,15 @@ func (g *Games) Answer(ctx context.Context, id string, seq int, text string) (An
 		Round: next, PrevSeq: prevSeq,
 		Fact: domain.FactStat{Game: out.Item.Game, Fact: stat.Fact, Attempts: stat.Attempts, Wrong: stat.Wrong, Streak: stat.Streak, TotalMS: stat.TotalMS, LastAt: stat.LastAt},
 	}
-	res := AnswerResult{Correct: out.Correct, Prompt: out.Item.Prompt, Expected: out.Item.Answer, Won: out.Won}
+	res := AnswerResult{
+		Correct: out.Correct, Prompt: out.Item.Prompt, Expected: out.Item.Answer,
+		TimedOut: out.TimedOut, Points: out.Points, SpeedPoints: out.SpeedPoints, Won: out.Won,
+	}
+	if out.Won {
+		res.Result = &RoundResult{Score: round.Score, MaxScore: round.MaxScore(), Stars: round.Stars()}
+	}
 	if out.Won && r.Rewarded && r.Group != nil {
-		grant, el, reason, err := g.grantFor(ctx, r, now)
+		grant, el, reason, err := g.grantFor(ctx, r, round.Stars(), now)
 		if err != nil {
 			return AnswerResult{}, err
 		}
@@ -446,6 +569,7 @@ func (g *Games) Answer(ctx context.Context, id string, seq int, text string) (An
 	if commit.Grant != nil {
 		if granted {
 			res.Grant = commit.Grant
+			res.Result.Earned = commit.Grant.Until.Sub(commit.Grant.Start)
 			g.log.Info("earned break", "person", r.Person, "group", *r.Group, "until", commit.Grant.Until.UTC().Format(time.RFC3339))
 			g.runner.Kick()
 		} else {
@@ -469,16 +593,20 @@ func (g *Games) Abandon(ctx context.Context, id string) error {
 	return err
 }
 
-// grantFor checks a won round's reward again and returns the grant: from
-// now, or from the end of the person's breaks already earned for the group
-// (running or queued), for the reward minutes, never past the block's end.
-func (g *Games) grantFor(ctx context.Context, r domain.GameRound, now time.Time) (*domain.Grant, Eligibility, string, error) {
+// grantFor checks a finished round's reward again and returns the grant:
+// from now, or from the end of the person's breaks already earned for the
+// group (running or queued), for the stars' part of the reward minutes,
+// never past the block's end.
+func (g *Games) grantFor(ctx context.Context, r domain.GameRound, stars int, now time.Time) (*domain.Grant, Eligibility, string, error) {
 	el, err := g.eligibility(ctx, r.Person, r.Group, now)
 	if err != nil || !el.Rewardable {
 		return nil, el, el.Reason, err
 	}
+	if stars == 0 {
+		return nil, el, NoRewardLowScore, nil
+	}
 	start := el.breaksEnd
-	until := start.Add(time.Duration(el.RewardMin) * time.Minute)
+	until := start.Add(game.Earned(stars, el.reward()))
 	if until.After(el.BlockedUntil) {
 		until = el.BlockedUntil
 	}
@@ -550,15 +678,16 @@ func (g *Games) dayStart(q domain.Quota, now time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, g.loc)
 }
 
-// active returns the person's round in progress, expiring it when its time
-// is up.
+// active returns the person's round in progress, nil without one that can be
+// played on.
 func (g *Games) active(ctx context.Context, person domain.PersonID, now time.Time) (*domain.GameRound, error) {
 	r, ok, err := g.store.ActiveRound(ctx, person)
 	if err != nil || !ok {
 		return nil, err
 	}
-	if !now.Before(r.ExpiresAt) {
-		_, err := g.store.FinishRound(ctx, r.ID, domain.RoundExpired, now)
+	if _, err := g.playable(ctx, r, now); errors.Is(err, domain.ErrConflict) {
+		return nil, nil
+	} else if err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -597,27 +726,26 @@ func replaces(el Eligibility, group *domain.GroupID, active domain.GameRound) bo
 	return !active.Rewarded || active.Group == nil || *active.Group != *group
 }
 
-func decodeRound(r domain.GameRound) (game.Round, error) {
-	var round game.Round
-	if err := json.Unmarshal(r.State, &round); err != nil {
-		return round, fmt.Errorf("round %s state: %w", r.ID, err)
-	}
-	return round, nil
-}
-
 func (g *Games) view(r domain.GameRound) (RoundView, error) {
-	round, err := decodeRound(r)
+	round, err := game.ReadRound(r.State)
 	if err != nil {
-		return RoundView{}, err
+		return RoundView{}, fmt.Errorf("round %s state: %w", r.ID, err)
 	}
 	v := RoundView{
 		ID: r.ID, Game: r.Game, Group: r.Group, Status: r.Status, Rewarded: r.Rewarded, Seq: round.Seq,
 		Correct: round.Correct(), Total: len(round.Items), Answered: round.Answered, Wrong: round.Wrong, Retry: round.Retry(),
-		ExpiresAt: r.ExpiresAt,
+		Score: round.Score, MaxScore: round.MaxScore(), ExpiresAt: r.ExpiresAt,
 	}
+	v.Stage, v.StageCorrect, v.StageTotal = round.Stage()
 	if it, ok := round.Current(); ok && r.Status == domain.RoundActive {
 		v.QuestionGame, v.Kind, v.Prompt, v.Options = it.Game, it.Kind, it.Prompt, it.Options
 		_, v.HasImage = g.pictured(it)
+		if c, ok := round.Clock(); ok {
+			v.Clock = &c
+		}
+		if left, ok := round.Remaining(g.now()); ok {
+			v.Remaining = &left
+		}
 	}
 	return v, nil
 }

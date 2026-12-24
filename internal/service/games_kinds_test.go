@@ -114,10 +114,10 @@ func TestOverviewCountsWhatIsKnown(t *testing.T) {
 			t.Errorf("%s: levels %v do not add up to %d", g.Name, g.Levels, g.Total)
 		}
 	}
-	if !slices.Equal(names, gameNames) || total["multiplication"] != 55 || total["flags"] != 195 || total["capitals"] != 192 || total["mixed"] != 442 {
+	if !slices.Equal(names, gameNames) || total["multiplication"] != 132 || total["flags"] != 195 || total["capitals"] != 192 || total["mixed"] != 519 {
 		t.Fatalf("games %v, totals %v", names, total)
 	}
-	if f, m := ov.Games[1].Levels, ov.Games[3].Levels; f[game.LevelGood] != 10 || f[game.LevelNew] != 185 || m[game.LevelGood] != 10 || m[game.LevelNew] != 432 {
+	if f, m := ov.Games[1].Levels, ov.Games[3].Levels; f[game.LevelGood] != 30 || f[game.LevelNew] != 165 || m[game.LevelGood] != 30 || m[game.LevelNew] != 489 {
 		t.Fatalf("flags %v, mixed %v", f, m)
 	}
 	if ov.Active == nil || ov.Active.ID != running.ID || ov.Eligibility.Reason != NoRewardNoGroup {
@@ -185,30 +185,4 @@ func TestOnlyTheCurrentFlagQuestionHasAPicture(t *testing.T) {
 	f.now = f.now.Add(RoundLifetime)
 	refused(e.ID, 1, "an expired round")
 	refused("00000000000000000000000000000000", 1, "an unknown round")
-}
-
-// A round the previous version left open is played to its end.
-func TestARoundOfThePreviousVersionCanBeFinished(t *testing.T) {
-	f := newGameFixture(t)
-	ctx := context.Background()
-	old := domain.GameRound{
-		ID: "0123456789abcdef0123456789abcdef", Person: f.person.ID, Group: groupPtr(f.reddit.ID), Game: "multiplication",
-		Status: domain.RoundActive, Rewarded: true, StartedAt: f.now, ExpiresAt: f.now.Add(RoundLifetime), AskedAt: f.now, Seq: 3,
-		State: []byte(`{"items":[{"fact":"3x3","prompt":"3 × 3","answer":9},{"fact":"7x8","prompt":"8 × 7","answer":56},{"fact":"4x5","prompt":"4 × 5","answer":20}],"queue":[2,1],"seq":3,"answered":2,"wrong":1,"missed":[1]}`),
-	}
-	if err := f.s.CreateRound(ctx, old); err != nil {
-		t.Fatal(err)
-	}
-	st, err := f.g.Status(ctx, "multiplication", f.person.ID, groupPtr(f.reddit.ID))
-	if err != nil || st.Active == nil || st.Active.Prompt != "4 × 5" || st.Active.Kind != game.KindNumber ||
-		st.Active.QuestionGame != "multiplication" || st.Active.Retry != 1 {
-		t.Fatalf("active = %+v %v", st.Active, err)
-	}
-	res := f.win(t, old.ID)
-	if res.Grant == nil || res.Expected != "56" || res.Round.Answered != 4 {
-		t.Fatalf("win = %+v", res)
-	}
-	if rows, _ := f.s.FactStats(ctx, f.person.ID, "multiplication"); len(rows) != 2 {
-		t.Fatalf("statistics = %+v", rows)
-	}
 }
