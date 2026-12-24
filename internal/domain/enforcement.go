@@ -87,8 +87,10 @@ type GameRound struct {
 	State   []byte
 }
 
-// FactStat is a person's record for one fact of a game.
+// FactStat is a person's record for one fact of a game. In a mixed round
+// the game is the question's own, not the round's.
 type FactStat struct {
+	Game     string
 	Fact     string
 	Attempts int
 	Wrong    int

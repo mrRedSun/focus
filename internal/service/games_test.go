@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"strconv"
 	"testing"
 	"time"
 
@@ -38,23 +37,28 @@ func newGameFixture(t *testing.T) *gameFixture {
 	}
 	f := &gameFixture{s: s, runner: &fakeRunner{}, person: alex, reddit: reddit, youtube: youtube, led: led, now: t0}
 	loc, _ := time.LoadLocation("Europe/Berlin")
-	f.g = NewGames(s, led, f.runner, []game.Game{game.NewMultiplication()}, loc,
+	f.g = NewGames(s, led, f.runner, game.All(), loc,
 		slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return f.now }, 1)
 	return f
 }
 
 func (f *gameFixture) start(t *testing.T, group *domain.GroupID) RoundView {
 	t.Helper()
-	v, err := f.g.Start(context.Background(), "multiplication", f.person.ID, group)
+	return f.startGame(t, "multiplication", group)
+}
+
+func (f *gameFixture) startGame(t *testing.T, name string, group *domain.GroupID) RoundView {
+	t.Helper()
+	v, err := f.g.Start(context.Background(), name, f.person.ID, group)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return v
 }
 
-// current reads the right answer from the server-side state, as only the
-// server can.
-func (f *gameFixture) current(t *testing.T, id string) (int, int) {
+// question reads the current question with its answer from the server-side
+// state, as only the server can.
+func (f *gameFixture) question(t *testing.T, id string) (int, game.Item) {
 	t.Helper()
 	r, err := f.s.GetRound(context.Background(), id)
 	if err != nil {
@@ -65,17 +69,29 @@ func (f *gameFixture) current(t *testing.T, id string) (int, int) {
 		t.Fatal(err)
 	}
 	it, _ := round.Current()
-	return round.Seq, it.Answer
+	return round.Seq, it
+}
+
+func (f *gameFixture) current(t *testing.T, id string) (int, string) {
+	t.Helper()
+	seq, it := f.question(t, id)
+	return seq, it.Answer
 }
 
 func (f *gameFixture) answer(t *testing.T, id string, wrong bool) AnswerResult {
 	t.Helper()
-	seq, ans := f.current(t, id)
+	seq, it := f.question(t, id)
+	text := it.Answer
 	if wrong {
-		ans++
+		text = "0"
+		for _, o := range it.Options {
+			if o != it.Answer {
+				text = o
+			}
+		}
 	}
 	f.now = f.now.Add(2 * time.Second)
-	res, err := f.g.Answer(context.Background(), id, seq, strconv.Itoa(ans))
+	res, err := f.g.Answer(context.Background(), id, seq, text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +123,7 @@ func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
 	}
 	// A wrong answer shows the right one and the round goes on.
 	res := f.answer(t, v.ID, true)
-	if res.Correct || res.Won || res.Expected == 0 || res.Round.Correct != 0 || res.Round.Wrong != 1 {
+	if res.Correct || res.Won || res.Expected == "" || res.Round.Correct != 0 || res.Round.Wrong != 1 {
 		t.Fatalf("wrong = %+v", res)
 	}
 	res = f.win(t, v.ID)
@@ -148,7 +164,7 @@ func TestCheatingAttemptsChangeNothing(t *testing.T) {
 		t.Fatalf("second start = %s, want %s", again.ID, v.ID)
 	}
 	seq, ans := f.current(t, v.ID)
-	if _, err := f.g.Answer(ctx, v.ID, seq+1, strconv.Itoa(ans)); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, v.ID, seq+1, ans); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("answer to a future question: %v", err)
 	}
 	if _, err := f.g.Answer(ctx, v.ID, seq, "not a number"); !errors.Is(err, domain.ErrInvalid) {
@@ -157,11 +173,11 @@ func TestCheatingAttemptsChangeNothing(t *testing.T) {
 	if s2, _ := f.current(t, v.ID); s2 != seq {
 		t.Fatal("a refused answer moved the round on")
 	}
-	if _, err := f.g.Answer(ctx, v.ID, seq, strconv.Itoa(ans)); err != nil {
+	if _, err := f.g.Answer(ctx, v.ID, seq, ans); err != nil {
 		t.Fatal(err)
 	}
 	// Replaying the same request is refused.
-	if _, err := f.g.Answer(ctx, v.ID, seq, strconv.Itoa(ans)); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, v.ID, seq, ans); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("replay: %v", err)
 	}
 	if _, err := f.g.Answer(ctx, "00000000000000000000000000000000", 1, "9"); !errors.Is(err, domain.ErrNotFound) {
@@ -193,7 +209,7 @@ func TestRoundsExpireAndCanBeAbandoned(t *testing.T) {
 	v := f.start(t, groupPtr(f.reddit.ID))
 	seq, ans := f.current(t, v.ID)
 	f.now = f.now.Add(RoundLifetime)
-	if _, err := f.g.Answer(ctx, v.ID, seq, strconv.Itoa(ans)); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, v.ID, seq, ans); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("expired: %v", err)
 	}
 	if r, _ := f.s.GetRound(ctx, v.ID); r.Status != domain.RoundExpired {
@@ -207,7 +223,7 @@ func TestRoundsExpireAndCanBeAbandoned(t *testing.T) {
 		t.Fatal(err)
 	}
 	seq, ans = f.current(t, w.ID)
-	if _, err := f.g.Answer(ctx, w.ID, seq, strconv.Itoa(ans)); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, w.ID, seq, ans); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("abandoned: %v", err)
 	}
 	if err := f.g.Abandon(ctx, w.ID); !errors.Is(err, domain.ErrConflict) {
@@ -310,7 +326,7 @@ func TestTheStoreEnforcesTheCap(t *testing.T) {
 	next := r
 	next.Seq++
 	granted, err := f.s.SaveAnswer(ctx, store.AnswerCommit{
-		Round: next, PrevSeq: r.Seq, Fact: domain.FactStat{Fact: "3x3"},
+		Round: next, PrevSeq: r.Seq, Fact: domain.FactStat{Game: "multiplication", Fact: "3x3"},
 		Grant:     &domain.Grant{Person: f.person.ID, Group: f.reddit.ID, RoundID: v.ID, CreatedAt: f.now, Start: f.now, Until: f.now.Add(time.Minute)},
 		MaxGrants: 1, GrantsSince: t0.Add(-time.Hour),
 	})

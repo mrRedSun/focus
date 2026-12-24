@@ -404,30 +404,50 @@ end
   after an exception ends within about a second of its end (timer, then one
   SSH session).
 
-### Earning minutes (multiplication practice)
+### Earning minutes (practice games)
 
 - On a blocked card ("Earn 5 minutes", with the group's reward) and on the
-  Practice page. A round is 10 questions from 3×3 to 12×12, typed or tapped on a large keypad (the
+  Practice page. There are four games: multiplication (3×3 to 12×12), flags
+  (which country's flag is this?), capitals, and mixed, which asks at least
+  three questions of each. The dashboard offers multiplication so far; the
+  others are in the API. A round is 10 questions. Products are typed or tapped on a large keypad (the
   input uses `inputMode="none"` and a 36 px font, so phones show the keypad
   and do not zoom; a keyboard works directly). No timer. A wrong answer shows
   the right one and the question comes back after two others; the round is
   won when every question was answered correctly.
-- It should teach: per person and fact (the unordered pair, so 3×7 and 7×3
-  share a record) the server keeps attempts, wrong answers, the correct
+- Flags and capitals offer four options, in a new order each time. The
+  wrong ones come from the same region (from others only if it is too
+  small), and never could be right as well: flags that look the same (Chad
+  and Romania, Indonesia and Monaco, Luxembourg and the Netherlands) are not
+  offered together, and the other seat of a country with two is in no list.
+- Countries (`internal/countries`) are the 193 UN members and the two
+  observer states, with a familiarity tier from 1 to 3. The capital is the
+  constitutional or official one; Israel, Palestine and Nauru have no agreed
+  one and are not asked for it. The flags are SVG files from flag-icons in
+  the binary; a test refuses scripts, event handlers and external references.
+- It should teach: per person, game and fact (a country, or the unordered
+  pair, so 3×7 and 7×3 share a record) the server keeps attempts, wrong answers, the correct
   streak and the answer time (each answer capped at 60 s). Questions are
   drawn by weight without replacement: unseen facts 3, otherwise
   `1 + 6 × wrong rate + min(average s / 2, 3)`, +2 when the last answer was
   wrong, halved once mastered (three right in a row at ≤ 4 s on average).
+  Unseen countries weigh 3, 0.5 or 0.2 by tier, so first rounds are mostly
+  well-known ones and the others come in as those are learned. A mixed round
+  reads and writes the records of each question's own game and has none
+  itself.
   The page shows a 10×10 mastery grid (new, learning, good, mastered); while
   a round is played it shows no products, in the cells, tooltips or labels.
   The round shows how many missed questions still wait to be answered.
 - The server generates the questions and checks every answer; the browser
-  sees only the current prompt and a sequence number. An answer must name
+  sees only the current question (prompt, options, the address of its image)
+  and a sequence number. The image address holds the round and the sequence
+  number, answers for the current question only, and the SVG's IDs are
+  stripped of the country code, so nothing names the answer. An answer must name
   the current question (`seq`), and the store updates the round only if it
   is still active at that `seq`, so a replay, a second tab or a client
   "win" changes nothing (409). One active round per person (a unique index;
-  starting again resumes it), so rounds cannot run in parallel for a double
-  reward. Rounds expire 15 minutes after the start. The round ID is a
+  starting the same game again resumes it, starting another abandons it), so
+  rounds cannot run in parallel for a double reward. Rounds expire 15 minutes after the start. The round ID is a
   random 128-bit token. A practice round, or one for another group, gives
   way to a round that can earn minutes: starting one ends the old round
   (abandoned) and the page does not offer to resume it. A rewarded round for
@@ -454,7 +474,9 @@ end
   later. If the server is down at that moment the block stays lifted
   until it is back (fail open).
 - Games sit behind `game.Game` (facts, weighted question choice); the round
-  rules (`game.Round`) are shared. Only multiplication is built.
+  rules (`game.Round`) are shared. A question carries its own game, kind
+  (`number` or `choice`), answer text and options. Rounds stored before
+  there were several games are read as multiplication and can be finished.
 - Anyone signed in to the dashboard may play (not only admins).
 
 ### Known bypasses
@@ -472,7 +494,7 @@ end
   reach the router's forward path for these destinations.
 - Blocking an address also blocks anything else the device reaches there
   (by design only addresses exclusive to the group are used).
-- A script can answer multiplication questions instantly; rounds are not
+- A script can answer the questions instantly; rounds are not
   timed, so earning minutes that way cannot be told apart. The daily cap
   bounds it.
 
