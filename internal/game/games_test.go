@@ -12,7 +12,7 @@ import (
 )
 
 // Every game's rounds keep the promises of the API: ten different
-// questions, and four different options of which exactly one is right.
+// questions in each stage, none repeated in a later one, and four different options of which exactly one is right.
 func TestGeneratedRoundsOfEveryGame(t *testing.T) {
 	byCode := map[string]countries.Country{}
 	codeOf := map[string]string{} // by name and by capital
@@ -25,11 +25,20 @@ func TestGeneratedRoundsOfEveryGame(t *testing.T) {
 		t.Run(g.Name(), func(t *testing.T) {
 			t.Parallel()
 			for seed := range uint64(500) {
-				items := g.NewItems(rand.New(rand.NewPCG(seed, 3)), nil, RoundSize)
+				items := Play(g, rand.New(rand.NewPCG(seed, 3)), nil).Items
 				facts, perGame := map[string]bool{}, map[string]int{}
-				for _, it := range items {
+				for i, it := range items {
+					if want := i/StageSize + 1; it.Stage != want {
+						t.Fatalf("question %d is in stage %d, want %d", i+1, it.Stage, want)
+					}
+					if i%StageSize == 0 {
+						clear(perGame)
+					}
 					facts[it.Game+" "+it.Fact] = true
 					perGame[it.Game]++
+					if i%StageSize == StageSize-1 {
+						checkShares(t, g, perGame)
+					}
 					if it.Game == "multiplication" {
 						if it.Kind != KindNumber || it.Options != nil {
 							t.Fatalf("%+v", it)
@@ -49,13 +58,19 @@ func TestGeneratedRoundsOfEveryGame(t *testing.T) {
 				if len(items) != RoundSize || len(facts) != RoundSize {
 					t.Fatalf("%d questions about %d facts", len(items), len(facts))
 				}
-				for _, src := range g.Sources() {
-					if want := RoundSize / len(g.Sources()); perGame[src] < want {
-						t.Fatalf("%d questions of %s, want at least %d", perGame[src], src, want)
-					}
-				}
 			}
 		})
+	}
+}
+
+// checkShares wants every source of a game in a stage: at least three
+// questions of each in a mixed one.
+func checkShares(t *testing.T, g Game, perGame map[string]int) {
+	t.Helper()
+	for _, src := range g.Sources() {
+		if want := StageSize / len(g.Sources()); perGame[src] < want {
+			t.Fatalf("%d questions of %s in a stage, want at least %d", perGame[src], src, want)
+		}
 	}
 }
 
@@ -69,7 +84,11 @@ func checkOptions(t *testing.T, it Item, c countries.Country, codeOf map[string]
 		if !known {
 			t.Fatalf("option %q of %+v is no answer of the game", o, it)
 		}
-		if byCode[code].Region != c.Region {
+		if it.Game == "flags" && it.Stage == Stages {
+			if code != c.Code && !slices.Contains(countries.SimilarFlags(c.Code), code) {
+				t.Fatalf("in the last stage the flag of %s is not similar to %s", o, c.Name)
+			}
+		} else if byCode[code].Region != c.Region {
 			t.Fatalf("option %q for %s is not from %s", o, c.Name, c.Region)
 		}
 		codes = append(codes, code)
@@ -99,7 +118,7 @@ func TestOptionsFallBackToOtherRegions(t *testing.T) {
 		{Code: "CC", Name: "C", Capital: "c", Region: countries.Europe},
 		{Code: "DD", Name: "D", Capital: "d", Region: countries.Asia},
 	}
-	got := g.options(testRNG(), g.countries[0])
+	got := g.options(testRNG(), g.countries[0], 1)
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"a", "b", "c", "d"}) {
 		t.Fatalf("options = %v", got)
@@ -116,44 +135,64 @@ func TestCapitalsLeavesOutCountriesWithoutAnAgreedCapital(t *testing.T) {
 			t.Errorf("fact %+v", f)
 		}
 	}
-	if i := slices.IndexFunc(facts, func(f Fact) bool { return f.Key == "FR" }); facts[i] != (Fact{Key: "FR", Label: "France", Answer: "Paris", Region: "Europe"}) {
+	if i := slices.IndexFunc(facts, func(f Fact) bool { return f.Key == "FR" }); facts[i] != (Fact{Key: "FR", Label: "France", Answer: "Paris", Region: "Europe", Limit: 8 * time.Second}) {
 		t.Fatalf("France = %+v", facts[i])
 	}
 }
 
-// A first round is mostly widely known countries; the others still turn up,
-// and more often once the known ones are learned.
-func TestUnseenCountriesComeInByFamiliarity(t *testing.T) {
+// Each stage draws from its own difficulty, whatever was learned before.
+func TestEveryStageHasItsDifficulty(t *testing.T) {
 	t.Parallel()
-	tier := map[string]countries.Tier{}
-	mastered := map[string]Stat{}
+	tier := map[string]int{}
+	learned := Stats{"flags": {}, "capitals": {}}
 	for _, c := range countries.All() {
-		tier[c.Code] = c.Tier
+		tier[c.Code] = int(c.Tier)
 		if c.Tier == countries.WidelyKnown {
 			s := Stat{Fact: c.Code}
 			for range 4 {
 				s = s.Record(true, time.Second, time.Now())
 			}
-			mastered[c.Code] = s
+			learned["flags"][c.Code], learned["capitals"][c.Code] = s, s
 		}
 	}
-	const rounds = 300
-	count := func(stats Stats) map[countries.Tier]int {
-		n := map[countries.Tier]int{}
-		for seed := range uint64(rounds) {
-			for _, it := range NewFlags().NewItems(rand.New(rand.NewPCG(seed, 4)), stats, RoundSize) {
-				n[tier[it.Fact]]++
+	factors := [Stages][2]span{{{3, 12}, {3, 12}}, {{3, 9}, {13, 19}}, {{13, 19}, {13, 19}}}
+	in := func(n int, s span) bool { return n >= s.from && n <= s.to }
+	clocks := map[string][Stages]Clock{
+		"multiplication": {{8 * time.Second, 5 * time.Second}, {12 * time.Second, 5 * time.Second}, {25 * time.Second, 5 * time.Second}},
+		"flags":          {{Limit: 6 * time.Second}, {Limit: 6 * time.Second}, {Limit: 5 * time.Second}},
+		"capitals":       {{Limit: 8 * time.Second}, {Limit: 7 * time.Second}, {Limit: 6 * time.Second}},
+	}
+	for _, g := range All() {
+		for seed := range uint64(60) {
+			stats := Stats(nil)
+			if seed%2 == 1 {
+				stats = learned
+			}
+			var ownTier, countryQuestions [Stages]int
+			for _, it := range Play(g, rand.New(rand.NewPCG(seed, 4)), stats).Items {
+				if it.Clock != clocks[it.Game][it.Stage-1] {
+					t.Fatalf("clock of %+v", it)
+				}
+				if it.Game == "multiplication" {
+					var a, b int
+					_, _ = fmtSscan(it.Prompt, &a, &b)
+					if f := factors[it.Stage-1]; !in(min(a, b), f[0]) || !in(max(a, b), f[1]) {
+						t.Fatalf("%s in stage %d", it.Prompt, it.Stage)
+					}
+					continue
+				}
+				countryQuestions[it.Stage-1]++
+				if tier[it.Fact] == it.Stage {
+					ownTier[it.Stage-1]++
+				}
+			}
+			for i := range Stages {
+				n := countryQuestions[i]
+				if ownTier[i]*10 < n*6 || n > 0 && ownTier[i] == n {
+					t.Fatalf("%s, stage %d: %d of %d countries of its tier", g.Name(), i+1, ownTier[i], n)
+				}
 			}
 		}
-		return n
-	}
-	first := count(nil)
-	if first[countries.WidelyKnown] < rounds*RoundSize*6/10 || first[countries.LittleKnown] == 0 {
-		t.Fatalf("first rounds by tier: %v", first)
-	}
-	later := count(Stats{"flags": mastered})
-	if later[countries.Known] < 2*first[countries.Known] || later[countries.LittleKnown] < 2*first[countries.LittleKnown] {
-		t.Fatalf("by tier: first %v, later %v", first, later)
 	}
 }
 
@@ -180,7 +219,7 @@ func TestMixedReadsTheStatisticsOfTheQuestionsGame(t *testing.T) {
 	hits := map[string]int{}
 	const rounds = 300
 	for seed := range uint64(rounds) {
-		for _, it := range mixed.NewItems(rand.New(rand.NewPCG(seed, 5)), stats, RoundSize) {
+		for _, it := range mixed.NewItems(rand.New(rand.NewPCG(seed, 5)), Draw{Stage: 3, N: StageSize, Stats: stats}) {
 			if it.Fact == "TV" {
 				hits[it.Game]++
 			}
@@ -197,10 +236,10 @@ func TestAMissedChoiceComesBackWithNewlyOrderedOptions(t *testing.T) {
 	reordered := false
 	for seed := range uint64(20) {
 		rng := rand.New(rand.NewPCG(seed, 6))
-		r := NewRound(NewFlags().NewItems(rng, nil, 4))
+		r := NewRound(NewFlags().NewItems(rng, Draw{Stage: 1, N: 4}))
 		first, _ := r.Current()
 		before := slices.Clone(first.Options)
-		if out, err := r.Answer(rng, 1, wrongAnswer(first)); err != nil || out.Correct || out.Item.Answer != first.Answer {
+		if out, err := r.Answer(rng, Reply{Seq: 1, Text: wrongAnswer(first)}); err != nil || out.Correct || out.Item.Answer != first.Answer {
 			t.Fatalf("miss = %+v %v", out, err)
 		}
 		for range 2 {
@@ -208,14 +247,14 @@ func TestAMissedChoiceComesBackWithNewlyOrderedOptions(t *testing.T) {
 			if it.Fact == first.Fact {
 				t.Fatal("the missed question came back at once")
 			}
-			_, _ = r.Answer(rng, r.Seq, it.Answer)
+			_, _ = r.Answer(rng, Reply{Seq: r.Seq, Text: it.Answer})
 		}
 		again, _ := r.Current()
 		if again.Fact != first.Fact || r.Retry() != 1 {
 			t.Fatalf("current = %+v, want the missed question", again)
 		}
 		reordered = reordered || !slices.Equal(before, again.Options)
-		if _, err := r.Answer(rng, r.Seq, again.Answer); err != nil || r.Retry() != 0 || r.Correct() != 3 {
+		if _, err := r.Answer(rng, Reply{Seq: r.Seq, Text: again.Answer}); err != nil || r.Retry() != 0 || r.Correct() != 3 {
 			t.Fatalf("one right answer did not finish the missed question: %+v %v", r, err)
 		}
 	}
@@ -225,9 +264,9 @@ func TestAMissedChoiceComesBackWithNewlyOrderedOptions(t *testing.T) {
 }
 
 func TestAnAnswerThatIsNoOptionIsNotCounted(t *testing.T) {
-	r := NewRound(NewCapitals().NewItems(testRNG(), nil, 2))
+	r := NewRound(NewCapitals().NewItems(testRNG(), Draw{Stage: 1, N: 2}))
 	for _, text := range []string{"", "Atlantis", "7"} {
-		if _, err := r.Answer(testRNG(), 1, text); !errors.Is(err, ErrNotAnOption) {
+		if _, err := r.Answer(testRNG(), Reply{Seq: 1, Text: text}); !errors.Is(err, ErrNotAnOption) {
 			t.Errorf("%q: %v", text, err)
 		}
 	}
@@ -236,44 +275,38 @@ func TestAnAnswerThatIsNoOptionIsNotCounted(t *testing.T) {
 	}
 }
 
-func TestItemsAreStoredAndReadBack(t *testing.T) {
+func TestRoundsAreStoredAndReadBack(t *testing.T) {
 	for _, g := range All() {
-		want := NewRound(g.NewItems(testRNG(), nil, RoundSize))
+		want := Play(g, testRNG(), nil)
+		if _, err := want.Start(1, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		want.Score = 70
 		b, err := json.Marshal(want)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got Round
-		if err := json.Unmarshal(b, &got); err != nil {
+		got, err := ReadRound(b)
+		if err != nil {
 			t.Fatal(err)
 		}
-		for i := range want.Items {
-			a, b := want.Items[i], got.Items[i]
-			if !slices.Equal(a.Options, b.Options) || a.Answer != b.Answer || a.Game != b.Game || a.Kind != b.Kind || a.Fact != b.Fact {
-				t.Fatalf("%s: %+v became %+v", g.Name(), a, b)
-			}
+		if again, _ := json.Marshal(got); string(again) != string(b) || !got.Started.Equal(want.Started) || got.Score != 70 {
+			t.Fatalf("%s: %s\nbecame %s", g.Name(), b, again)
 		}
 	}
 }
 
-func TestReadsRoundsOfTheFirstVersion(t *testing.T) {
-	var r Round
-	if err := json.Unmarshal([]byte(`{"items":[{"fact":"7x8","prompt":"8 × 7","answer":56},{"fact":"3x4","prompt":"3 × 4","answer":12}],
-		"queue":[1,0],"seq":2,"answered":1,"wrong":1,"missed":[0]}`), &r); err != nil {
-		t.Fatal(err)
+func TestRoundsOfEarlierVersionsAreOutdated(t *testing.T) {
+	for _, state := range []string{
+		`{"items":[{"fact":"7x8","prompt":"8 × 7","answer":56}],"queue":[0],"seq":2,"answered":1,"wrong":1,"missed":[0]}`,
+		`{"items":[{"game":"flags","fact":"FR","kind":"choice","prompt":"?","answer":"France","options":["France","Italy","Spain","Malta"]}],"queue":[0],"seq":1,"answered":0,"wrong":0}`,
+	} {
+		if _, err := ReadRound([]byte(state)); !errors.Is(err, ErrOutdated) {
+			t.Errorf("%s: %v", state, err)
+		}
 	}
-	it, _ := r.Current()
-	if it.Game != "multiplication" || it.Kind != KindNumber || it.Answer != "12" || r.Retry() != 1 {
-		t.Fatalf("round = %+v", r)
-	}
-	if out, err := r.Answer(testRNG(), 2, " 012 "); err != nil || !out.Correct {
-		t.Fatalf("answer = %+v %v", out, err)
-	}
-	if out, err := r.Answer(testRNG(), 3, "56"); err != nil || !out.Won {
-		t.Fatalf("answer = %+v %v", out, err)
-	}
-	if err := json.Unmarshal([]byte(`{"items":[{"fact":"7x8","answer":"x"}]}`), &r); err == nil {
-		t.Fatal("a broken state was read")
+	if _, err := ReadRound([]byte(`{`)); err == nil || errors.Is(err, ErrOutdated) {
+		t.Errorf("broken state: %v", err)
 	}
 }
 

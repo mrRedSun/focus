@@ -13,7 +13,7 @@ import (
 func items(n int) []Item {
 	out := make([]Item, n)
 	for i := range out {
-		out[i] = Item{Game: "multiplication", Fact: FactKey(3, 3+i), Kind: KindNumber, Prompt: "q", Answer: strconv.Itoa(3 * (3 + i))}
+		out[i] = Item{Game: "multiplication", Fact: FactKey(3, 3+i), Kind: KindNumber, Prompt: "q", Answer: strconv.Itoa(3 * (3 + i)), Stage: 1, Clock: Clock{Limit: 8 * time.Second}}
 	}
 	return out
 }
@@ -38,7 +38,7 @@ func TestRoundWinsWhenEveryQuestionIsCorrect(t *testing.T) {
 		if !ok {
 			t.Fatalf("done after %d", i)
 		}
-		out, err := r.Answer(testRNG(), r.Seq, it.Answer)
+		out, err := r.Answer(testRNG(), Reply{Seq: r.Seq, Text: it.Answer})
 		if err != nil || !out.Correct || out.Won != (i == RoundSize-1) {
 			t.Fatalf("answer %d: %+v %v", i, out, err)
 		}
@@ -46,7 +46,7 @@ func TestRoundWinsWhenEveryQuestionIsCorrect(t *testing.T) {
 	if !r.Done() || r.Correct() != RoundSize || r.Answered != RoundSize || r.Wrong != 0 {
 		t.Fatalf("round = %+v", r)
 	}
-	if _, err := r.Answer(testRNG(), r.Seq, "1"); !errors.Is(err, ErrFinished) {
+	if _, err := r.Answer(testRNG(), Reply{Seq: r.Seq, Text: "1"}); !errors.Is(err, ErrFinished) {
 		t.Fatalf("answer after the win: %v", err)
 	}
 }
@@ -54,7 +54,7 @@ func TestRoundWinsWhenEveryQuestionIsCorrect(t *testing.T) {
 func TestWrongAnswersComeBackLater(t *testing.T) {
 	r := NewRound(items(5))
 	first, _ := r.Current()
-	out, err := r.Answer(testRNG(), 1, wrongAnswer(first))
+	out, err := r.Answer(testRNG(), Reply{Seq: 1, Text: wrongAnswer(first)})
 	if err != nil || out.Correct || out.Item.Answer != first.Answer || out.Won {
 		t.Fatalf("wrong = %+v %v", out, err)
 	}
@@ -64,16 +64,16 @@ func TestWrongAnswersComeBackLater(t *testing.T) {
 	}
 	for range 2 {
 		it, _ := r.Current()
-		_, _ = r.Answer(testRNG(), r.Seq, it.Answer)
+		_, _ = r.Answer(testRNG(), Reply{Seq: r.Seq, Text: it.Answer})
 	}
 	if it, _ := r.Current(); it.Fact != first.Fact {
 		t.Fatalf("current = %+v, want the missed question", it)
 	}
 	// The round is not won until it is answered correctly.
-	_, _ = r.Answer(testRNG(), r.Seq, first.Answer)
+	_, _ = r.Answer(testRNG(), Reply{Seq: r.Seq, Text: first.Answer})
 	for !r.Done() {
 		it, _ := r.Current()
-		_, _ = r.Answer(testRNG(), r.Seq, it.Answer)
+		_, _ = r.Answer(testRNG(), Reply{Seq: r.Seq, Text: it.Answer})
 	}
 	if r.Wrong != 1 || r.Answered != 6 {
 		t.Fatalf("round = %+v", r)
@@ -82,11 +82,11 @@ func TestWrongAnswersComeBackLater(t *testing.T) {
 
 func TestTheLastQuestionWrongIsAskedAgainAtOnce(t *testing.T) {
 	r := NewRound(items(1))
-	out, _ := r.Answer(testRNG(), 1, "0")
+	out, _ := r.Answer(testRNG(), Reply{Seq: 1, Text: "0"})
 	if out.Correct || r.Done() || !slices.Equal(r.Queue, []int{0}) {
 		t.Fatalf("round = %+v", r)
 	}
-	if out, _ := r.Answer(testRNG(), 2, "9"); !out.Won {
+	if out, _ := r.Answer(testRNG(), Reply{Seq: 2, Text: "9"}); !out.Won {
 		t.Fatal("not won")
 	}
 }
@@ -94,15 +94,15 @@ func TestTheLastQuestionWrongIsAskedAgainAtOnce(t *testing.T) {
 func TestStaleAndReplayedAnswersAreRefused(t *testing.T) {
 	r := NewRound(items(3))
 	it, _ := r.Current()
-	if _, err := r.Answer(testRNG(), 1, it.Answer); err != nil {
+	if _, err := r.Answer(testRNG(), Reply{Seq: 1, Text: it.Answer}); err != nil {
 		t.Fatal(err)
 	}
 	// The same request again: refused, nothing changes.
 	before := r.Seq
-	if _, err := r.Answer(testRNG(), 1, it.Answer); !errors.Is(err, ErrStale) {
+	if _, err := r.Answer(testRNG(), Reply{Seq: 1, Text: it.Answer}); !errors.Is(err, ErrStale) {
 		t.Fatalf("replay: %v", err)
 	}
-	if _, err := r.Answer(testRNG(), r.Seq+1, it.Answer); !errors.Is(err, ErrStale) {
+	if _, err := r.Answer(testRNG(), Reply{Seq: r.Seq + 1, Text: it.Answer}); !errors.Is(err, ErrStale) {
 		t.Fatalf("future: %v", err)
 	}
 	if r.Seq != before || r.Correct() != 1 {
@@ -125,25 +125,30 @@ func TestParseAnswer(t *testing.T) {
 
 func TestStatRecordAndMastery(t *testing.T) {
 	at := time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC)
+	const limit = 8 * time.Second
 	var s Stat
-	if MasteryOf(s) != LevelNew {
+	if MasteryOf(s, limit) != LevelNew {
 		t.Fatal("new")
 	}
 	s = s.Record(false, 5*time.Second, at)
-	if s.Attempts != 1 || s.Wrong != 1 || s.Streak != 0 || MasteryOf(s) != LevelLearning {
-		t.Fatalf("after wrong = %+v %s", s, MasteryOf(s))
+	if s.Attempts != 1 || s.Wrong != 1 || s.Streak != 0 || MasteryOf(s, limit) != LevelLearning {
+		t.Fatalf("after wrong = %+v %s", s, MasteryOf(s, limit))
 	}
 	s = s.Record(true, 2*time.Second, at)
-	if MasteryOf(s) != LevelLearning { // 1 of 2 correct
-		t.Fatalf("50%% = %s", MasteryOf(s))
+	if MasteryOf(s, limit) != LevelLearning { // 1 of 2 correct
+		t.Fatalf("50%% = %s", MasteryOf(s, limit))
 	}
 	s = s.Record(true, 2*time.Second, at).Record(true, 2*time.Second, at)
-	if MasteryOf(s) != LevelMastered || s.Streak != 3 {
-		t.Fatalf("three in a row = %+v %s", s, MasteryOf(s))
+	if MasteryOf(s, limit) != LevelMastered || s.Streak != 3 {
+		t.Fatalf("three in a row = %+v %s", s, MasteryOf(s, limit))
 	}
 	slow := Stat{}.Record(true, 9*time.Second, at).Record(true, 9*time.Second, at).Record(true, 9*time.Second, at)
-	if MasteryOf(slow) != LevelGood {
-		t.Fatalf("slow but right = %s", MasteryOf(slow))
+	if MasteryOf(slow, limit) != LevelGood {
+		t.Fatalf("slow but right = %s", MasteryOf(slow, limit))
+	}
+	// The same time is fast for a question with a long limit.
+	if MasteryOf(slow, 18*time.Second) != LevelMastered || MasteryOf(slow, 17*time.Second) != LevelGood {
+		t.Fatal("mastered needs half the time limit or less")
 	}
 	// An answer left open for an hour counts as the cap.
 	long := Stat{}.Record(true, time.Hour, at)
@@ -155,31 +160,33 @@ func TestStatRecordAndMastery(t *testing.T) {
 func TestMultiplicationFacts(t *testing.T) {
 	m := NewMultiplication()
 	facts := m.Facts()
-	if len(facts) != 55 || facts[0] != (Fact{Key: "3x3", Label: "3 × 3", Answer: "9"}) || facts[len(facts)-1].Key != "12x12" {
+	// 55 up to 12 × 12, 7 × 7 with one factor above it, 28 with both.
+	if len(facts) != 55+49+28 || facts[0] != (Fact{Key: "3x3", Label: "3 × 3", Answer: "9", Limit: 8 * time.Second}) || facts[len(facts)-1].Key != "19x19" {
 		t.Fatalf("facts = %d %v", len(facts), facts)
+	}
+	seen := map[string]bool{}
+	for _, f := range facts {
+		if seen[f.Key] {
+			t.Errorf("%s is listed twice", f.Key)
+		}
+		seen[f.Key] = true
 	}
 	if FactKey(7, 3) != "3x7" || FactKey(3, 7) != "3x7" {
 		t.Fatal("commuted pairs must share a fact")
 	}
 }
 
-func TestNewItemsAreValidAndDistinct(t *testing.T) {
+func TestMultiplicationItemsAreValid(t *testing.T) {
 	m := NewMultiplication()
 	for seed := range uint64(50) {
-		got := m.NewItems(rand.New(rand.NewPCG(seed, 1)), nil, RoundSize)
-		if len(got) != RoundSize {
-			t.Fatalf("items = %d", len(got))
-		}
-		seen := map[string]bool{}
-		for _, it := range got {
+		for _, it := range Play(m, rand.New(rand.NewPCG(seed, 1)), nil).Items {
 			var a, b int
 			if _, err := fmtSscan(it.Prompt, &a, &b); err != nil {
 				t.Fatalf("prompt %q: %v", it.Prompt, err)
 			}
-			if a < 3 || a > 12 || b < 3 || b > 12 || it.Answer != strconv.Itoa(a*b) || it.Kind != KindNumber || it.Game != "multiplication" || it.Fact != FactKey(a, b) || seen[it.Fact] {
+			if it.Answer != strconv.Itoa(a*b) || it.Kind != KindNumber || it.Game != "multiplication" || it.Fact != FactKey(a, b) {
 				t.Fatalf("item %+v", it)
 			}
-			seen[it.Fact] = true
 		}
 	}
 }
@@ -204,7 +211,7 @@ func TestNewItemsFavourWeakFacts(t *testing.T) {
 	hits := 0
 	const rounds = 200
 	for seed := range uint64(rounds) {
-		for _, it := range m.NewItems(rand.New(rand.NewPCG(seed, 2)), Stats{"multiplication": stats}, RoundSize) {
+		for _, it := range m.NewItems(rand.New(rand.NewPCG(seed, 2)), Draw{Stage: 1, N: StageSize, Stats: Stats{"multiplication": stats}}) {
 			if it.Fact == "7x8" {
 				hits++
 			}
@@ -214,8 +221,9 @@ func TestNewItemsFavourWeakFacts(t *testing.T) {
 	if hits < rounds*8/10 {
 		t.Fatalf("weak fact in %d of %d rounds", hits, rounds)
 	}
-	if Weight(weak) <= Weight(Stat{}) || Weight(Stat{}) <= Weight(stats["3x3"]) {
-		t.Fatalf("weights: weak %v new %v mastered %v", Weight(weak), Weight(Stat{}), Weight(stats["3x3"]))
+	w := func(s Stat) float64 { return Weight(s, 8*time.Second) }
+	if w(weak) <= w(Stat{}) || w(Stat{}) <= w(stats["3x3"]) {
+		t.Fatalf("weights: weak %v new %v mastered %v", w(weak), w(Stat{}), w(stats["3x3"]))
 	}
 }
 
@@ -236,13 +244,13 @@ func fmtSscan(prompt string, a, b *int) (int, error) {
 func TestRetryCountsMissedQuestionsStillWaiting(t *testing.T) {
 	r := NewRound(items(4))
 	first, _ := r.Current()
-	_, _ = r.Answer(testRNG(), 1, wrongAnswer(first))
+	_, _ = r.Answer(testRNG(), Reply{Seq: 1, Text: wrongAnswer(first)})
 	if r.Retry() != 1 {
 		t.Fatalf("retry = %d", r.Retry())
 	}
 	for r.Retry() > 0 {
 		it, _ := r.Current()
-		_, _ = r.Answer(testRNG(), r.Seq, it.Answer)
+		_, _ = r.Answer(testRNG(), Reply{Seq: r.Seq, Text: it.Answer})
 	}
 	if r.Wrong != 1 || r.Correct() != 3 {
 		t.Fatalf("round = %+v: the missed one was answered right before the others", r)

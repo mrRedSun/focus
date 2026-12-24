@@ -26,14 +26,15 @@ func (m Mixed) Sources() []string {
 
 // NewItems implements Game: the same number of questions from every part,
 // what is left over from random parts, all in random order.
-func (m Mixed) NewItems(rng *rand.Rand, stats Stats, n int) []Item {
-	items := make([]Item, 0, n)
+func (m Mixed) NewItems(rng *rand.Rand, d Draw) []Item {
+	items := make([]Item, 0, d.N)
 	for i, p := range rng.Perm(len(m.parts)) {
-		share := n / len(m.parts)
-		if i < n%len(m.parts) {
-			share++
+		share := d
+		share.N = d.N / len(m.parts)
+		if i < d.N%len(m.parts) {
+			share.N++
 		}
-		items = append(items, m.parts[p].NewItems(rng, stats, share)...)
+		items = append(items, m.parts[p].NewItems(rng, share)...)
 	}
 	shuffle(rng, items)
 	return items

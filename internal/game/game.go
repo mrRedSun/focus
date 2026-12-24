@@ -6,18 +6,13 @@
 package game
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// RoundSize is the number of questions in a round.
-const RoundSize = 10
 
 // Kind is how a question is answered.
 type Kind string
@@ -46,30 +41,10 @@ type Item struct {
 	// Options are the texts to pick from, Answer among them, in the order
 	// they are shown. Only for KindChoice.
 	Options []string `json:"options,omitempty"`
-}
-
-// UnmarshalJSON also reads the questions of rounds stored when
-// multiplication was the only game: without a game and a kind, and with a
-// number as the answer.
-func (it *Item) UnmarshalJSON(b []byte) error {
-	*it = Item{} // a reused slice element still holds its old question
-	type plain Item
-	in := struct {
-		*plain
-		Answer json.RawMessage `json:"answer"`
-	}{plain: (*plain)(it)}
-	if err := json.Unmarshal(b, &in); err != nil {
-		return err
-	}
-	if it.Kind != "" {
-		return json.Unmarshal(in.Answer, &it.Answer)
-	}
-	var n int
-	if err := json.Unmarshal(in.Answer, &n); err != nil {
-		return fmt.Errorf("answer of a question without a kind: %w", err)
-	}
-	it.Game, it.Kind, it.Answer = multiplicationName, KindNumber, strconv.Itoa(n)
-	return nil
+	// Stage is the part of the round the question belongs to, from 1.
+	Stage int `json:"stage"`
+	// Clock times the first answer.
+	Clock Clock `json:"clock"`
 }
 
 // check reports whether text answers the question; the error says why it
@@ -136,6 +111,32 @@ type Fact struct {
 	Answer string
 	// Region is the part of the world, "" when the game has none.
 	Region string
+	// Limit is the time limit of the stage the fact belongs to, against
+	// which answers are fast or slow.
+	Limit time.Duration
+}
+
+// Draw says which questions a stage of a round needs.
+type Draw struct {
+	// Stage is the difficulty, from 1 to Stages.
+	Stage int
+	// N is the number of questions.
+	N     int
+	Stats Stats
+	// Asked are the questions of the round so far; their facts are not
+	// asked again.
+	Asked []Item
+}
+
+// used returns the facts of a game already asked.
+func (d Draw) used(game string) map[string]bool {
+	out := map[string]bool{}
+	for _, it := range d.Asked {
+		if it.Game == game {
+			out[it.Fact] = true
+		}
+	}
+	return out
 }
 
 // Game is a practice game. Implementations must be safe for concurrent use.
@@ -148,9 +149,9 @@ type Game interface {
 	// Sources names the games its questions come from: itself, or the
 	// games it is made of.
 	Sources() []string
-	// NewItems picks a round's questions, favouring facts the statistics
+	// NewItems picks a stage's questions, favouring facts the statistics
 	// of the sources show as weak.
-	NewItems(rng *rand.Rand, stats Stats, n int) []Item
+	NewItems(rng *rand.Rand, d Draw) []Item
 }
 
 // Pictured is a Game whose questions show a picture.
@@ -177,26 +178,19 @@ const (
 )
 
 // MasteryOf grades a fact: mastered after three correct answers in a row
-// at four seconds or less on average, good after a correct last answer with
-// at least 70% correct overall, learning otherwise.
-func MasteryOf(s Stat) Level {
+// in half its time limit or less on average, good after a correct last
+// answer with at least 70% correct overall, learning otherwise.
+func MasteryOf(s Stat, limit time.Duration) Level {
 	switch {
 	case s.Attempts == 0:
 		return LevelNew
-	case s.Streak >= 3 && s.AvgMS() <= 4000:
+	case s.Streak >= 3 && s.AvgMS() <= limit.Milliseconds()/2:
 		return LevelMastered
 	case s.Streak >= 1 && (s.Attempts-s.Wrong)*10 >= s.Attempts*7:
 		return LevelGood
 	}
 	return LevelLearning
 }
-
-// ErrStale is returned for an answer to a question that is not the current
-// one (a replayed or duplicated request).
-var ErrStale = errors.New("this question was already answered")
-
-// ErrFinished is returned for an answer to a finished round.
-var ErrFinished = errors.New("the round is over")
 
 // ErrBadAnswer is returned for a typed answer that is not a whole number;
 // it is not counted.
@@ -205,61 +199,6 @@ var ErrBadAnswer = errors.New("type a whole number")
 // ErrNotAnOption is returned for an answer to a choice question that is not
 // one of its options; it is not counted.
 var ErrNotAnOption = errors.New("pick one of the options")
-
-// Round is the server-side state of a round. The browser only ever sees the
-// current prompt and the outcome of its answers.
-type Round struct {
-	Items []Item `json:"items"`
-	// Queue holds the indexes of the items still to answer correctly; the
-	// first is the current question.
-	Queue []int `json:"queue"`
-	// Seq numbers the questions asked so far; an answer must name the
-	// current one.
-	Seq      int `json:"seq"`
-	Answered int `json:"answered"`
-	Wrong    int `json:"wrong"`
-	// Missed holds the indexes of the items answered wrong and not yet
-	// answered right.
-	Missed []int `json:"missed,omitempty"`
-}
-
-// Retry is how many missed questions still wait to be answered right.
-func (r Round) Retry() int { return len(r.Missed) }
-
-// NewRound starts a round over items.
-func NewRound(items []Item) Round {
-	r := Round{Items: items, Queue: make([]int, len(items)), Seq: 1}
-	for i := range items {
-		r.Queue[i] = i
-	}
-	return r
-}
-
-// Done reports whether every item was answered correctly.
-func (r Round) Done() bool { return len(r.Queue) == 0 }
-
-// Current is the question being asked; ok is false when the round is done.
-func (r Round) Current() (Item, bool) {
-	if r.Done() {
-		return Item{}, false
-	}
-	return r.Items[r.Queue[0]], true
-}
-
-// Correct counts the items answered correctly.
-func (r Round) Correct() int { return len(r.Items) - len(r.Queue) }
-
-// requeueGap is how many other questions come before a wrongly answered
-// one is asked again (fewer when fewer are left).
-const requeueGap = 2
-
-// Outcome is the result of one answer.
-type Outcome struct {
-	Item    Item
-	Correct bool
-	// Won is set when this answer finished the round.
-	Won bool
-}
 
 // ParseAnswer reads a typed answer: digits only, at most four.
 func ParseAnswer(s string) (int, error) {
@@ -272,47 +211,6 @@ func ParseAnswer(s string) (int, error) {
 		return 0, ErrBadAnswer
 	}
 	return n, nil
-}
-
-// Answer checks the answer to question seq. A wrong answer moves the
-// question back by requeueGap so it comes back later in the round, with its
-// options in a new order; the round is won when every question has been
-// answered correctly.
-func (r *Round) Answer(rng *rand.Rand, seq int, text string) (Outcome, error) {
-	if r.Done() {
-		return Outcome{}, ErrFinished
-	}
-	if seq != r.Seq {
-		return Outcome{}, ErrStale
-	}
-	idx := r.Queue[0]
-	it := r.Items[idx]
-	correct, err := it.check(text)
-	if err != nil {
-		return Outcome{}, err
-	}
-	r.Seq++
-	r.Answered++
-	if correct {
-		r.Queue = r.Queue[1:]
-		r.Missed = slices.DeleteFunc(r.Missed, func(i int) bool { return i == idx })
-		return Outcome{Item: it, Correct: true, Won: r.Done()}, nil
-	}
-	r.Wrong++
-	if !slices.Contains(r.Missed, idx) {
-		r.Missed = append(r.Missed, idx)
-	}
-	r.requeue(rng)
-	return Outcome{Item: it}, nil
-}
-
-// requeue moves the current question back by requeueGap.
-func (r *Round) requeue(rng *rand.Rand) {
-	idx, rest := r.Queue[0], r.Queue[1:]
-	r.Queue = slices.Insert(slices.Clone(rest), min(requeueGap, len(rest)), idx)
-	options := slices.Clone(r.Items[idx].Options)
-	shuffle(rng, options)
-	r.Items[idx].Options = options
 }
 
 func shuffle[T any](rng *rand.Rand, s []T) {
