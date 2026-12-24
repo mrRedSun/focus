@@ -1,5 +1,5 @@
 import type { SceneLevel } from "../game/run";
-import { contrast, luminance, parseHex } from "./color";
+import { contrast, luminance, parseHex, redShare } from "./color";
 import { outsidePalette, tunnelPalette, type Palette, type Theme } from "./palettes";
 
 const all = (["light", "dark"] as Theme[]).flatMap((theme): [string, Palette][] => [
@@ -18,5 +18,6 @@ describe.each(all)("%s", (_, p) => {
     // WCAG counts a flash from a change of 10% in relative luminance.
     const [a, b] = p.tunnel.map((t) => luminance(parseHex(t))) as [number, number];
     expect(Math.abs(a - b)).toBeLessThan(0.1);
+    for (const tone of p.tunnel) expect(redShare(parseHex(tone))).toBeLessThan(0.8);
   });
 });

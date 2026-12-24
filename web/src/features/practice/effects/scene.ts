@@ -3,7 +3,7 @@
 // motion is reduced (it then draws a still picture for every change).
 import type { SceneLevel } from "../game/run";
 import type { Material } from "../game/stages";
-import { blastWall, burst, confetti, drawChunk, drawParticle, drawRing, stepChunk, stepParticle, stepRing, swarm, type Blast, type Chunk, type Particle, type Ring } from "./bodies";
+import { blastWall, burst, confetti, drawChunk, drawParticle, stepChunk, stepParticle, swarm, type Blast, type Chunk, type Particle } from "./bodies";
 import { css, mix, parseHex, type Rgb } from "./color";
 import type { Palette, Theme } from "./palettes";
 import { drawBlades, drawStreaks, drawTunnel, newStreak, shapes, type Streak, type TunnelView } from "./tunnel";
@@ -58,7 +58,6 @@ export class Scene {
   private time = 0;
   private chunks: Chunk[] = [];
   private particles: Particle[] = [];
-  private rings: Ring[] = [];
   private readonly streaks: Streak[] = Array.from({ length: 70 }, () => newStreak(Math.random, Math.random() * 11));
 
   constructor(
@@ -108,7 +107,6 @@ export class Scene {
     if (this.still) return;
     this.chunks.push(...blastWall(b, Math.random));
     this.sparks(b.from, 26 + b.power * 16, 700 + b.power * 260);
-    if (b.power >= 1) this.rings.push({ rect: b.rect, color: this.mood.palette.sparks[0] ?? "#ffffff", age: 0 });
     this.boost = 2 + b.power * 1.2;
     this.wake();
   }
@@ -240,7 +238,6 @@ export class Scene {
       else if (s.z > 12) this.streaks[i] = newStreak(Math.random, -0.8);
     });
     this.chunks = this.chunks.filter((c) => stepChunk(c, dt));
-    this.rings = this.rings.filter((r) => stepRing(r, dt));
     this.particles = this.particles.filter((p) => stepParticle(p, dt));
   }
 
@@ -250,7 +247,6 @@ export class Scene {
       this.mood.running ||
       this.chunks.length > 0 ||
       this.particles.length > 0 ||
-      this.rings.length > 0 ||
       Math.abs(this.speed) + Math.abs(this.boost) > 0.02 ||
       Math.abs(this.open - t.open) > 0.001 ||
       Math.abs(this.beams - t.beams) > 0.02 ||
@@ -292,7 +288,6 @@ export class Scene {
       drawStreaks(ctx, view, this.streaks, Math.round((shape.streaks + mood.level * 9) * (mood.calm ? 0.4 : 1)));
     }
     drawBlades(ctx, view);
-    for (const r of this.rings) drawRing(ctx, r);
     for (const p of this.particles) drawParticle(ctx, p);
     for (const c of this.chunks) drawChunk(ctx, c);
   }

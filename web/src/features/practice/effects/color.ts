@@ -13,10 +13,21 @@ export function css(c: Rgb, alpha = 1): string {
   return `rgb(${String(Math.round(c[0]))} ${String(Math.round(c[1]))} ${String(Math.round(c[2]))} / ${alpha.toFixed(3)})`;
 }
 
-/** Relative luminance as WCAG defines it. */
-export function luminance([r, g, b]: Rgb): number {
+function linear([r, g, b]: Rgb): Rgb {
   const lin = (v: number) => (v <= 10.31475 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return [lin(r), lin(g), lin(b)];
+}
+
+/** Relative luminance as WCAG defines it. */
+export function luminance(c: Rgb): number {
+  const [r, g, b] = linear(c);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The share of red in the light of a colour. From 0.8 on WCAG calls it a saturated red. */
+export function redShare(c: Rgb): number {
+  const [r, g, b] = linear(c);
+  return r / (r + g + b || 1);
 }
 
 export function contrast(a: Rgb, b: Rgb): number {

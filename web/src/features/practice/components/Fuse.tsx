@@ -27,8 +27,8 @@ export function Fuse({ clock, limitMs, fullSpeedMs, points, full }: Props) {
     return () => { burn.cancel(); };
   }, [clock]);
   return (
-    <div className="ar-fuse" data-painted data-full={full} role="timer" aria-label={`${String(limitMs / 1000)} seconds, up to 100 points`}>
-      <div className="ar-fuse-track">
+    <div className="ar-fuse" data-full={full} role="timer" aria-label={`${String(limitMs / 1000)} seconds, up to 100 points`}>
+      <div className="ar-fuse-track" data-painted>
         {fullSpeedMs > 0 && (
           <div className="ar-fuse-full" style={{ left: `${String(drop * 100)}%` }}>
             Full bonus

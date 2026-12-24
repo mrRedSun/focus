@@ -8,8 +8,10 @@ import type { SoundBoard } from "./sound";
 
 type Center = { x: number; y: number };
 
-/** The broken inside of a wall: visible against the tunnel and against the ink of the text. */
-const sideColor = "#8a6a3a";
+/** The broken edge of a wall: its own colour in shadow. A dark edge would flicker as the pieces fly past. */
+function sideOf(wall: Element): string {
+  return `color-mix(in srgb, ${getComputedStyle(wall).backgroundColor} 72%, #17130d)`;
+}
 
 const slam = "cubic-bezier(.2,1.6,.4,1)";
 
@@ -52,13 +54,13 @@ export class Director {
     this.sound.key();
     if (!wall) return;
     const side = Math.random() < 0.5 ? -1 : 1;
-    this.animate(wall, [{ transform: "scale(1)" }, { transform: `scale(${typed ? "0.955" : "0.985"}) rotate(${(side * 0.7).toFixed(2)}deg)`, offset: 0.25 }, { transform: "scale(1.012)", offset: 0.6 }, { transform: "scale(1)" }], 170);
+    this.animate(wall, [{ transform: "scale(1)" }, { transform: `scale(${typed ? "0.98" : "0.99"}) rotate(${(side * 0.4).toFixed(2)}deg)`, offset: 0.25 }, { transform: "scale(1)" }], 170);
     if (typed && slot) this.scene?.sparks(this.center(slot), 5, 420);
   }
 
   /** The hammer goes back while the server checks the answer. */
   windUp(wall: HTMLElement | null): void {
-    if (wall) this.animate(wall, [{ transform: "scale(1)" }, { transform: "scale(0.9)" }], 110, { easing: "ease-out", fill: "forwards" });
+    if (wall) this.animate(wall, [{ transform: "scale(1)" }, { transform: "scale(0.96)" }], 110, { easing: "ease-out", fill: "forwards" });
   }
 
   release(wall: HTMLElement | null): void {
@@ -76,9 +78,9 @@ export class Director {
     const power = 1 + level * 0.45 + (finale ? 1.5 : 0);
     const texture = paintWall(wall);
     if (texture && this.scene) {
-      this.scene.blast({ rect: this.rect(wall), texture, from: this.center(slot ?? wall), material, side: sideColor, power });
+      this.scene.blast({ rect: this.rect(wall), texture, from: this.center(slot ?? wall), material, side: sideOf(wall), power });
     }
-    this.shake(4 + power * 4, 260 + level * 40);
+    this.kick(3 + power * 3);
   }
 
   /** Points leave the broken wall and land in the score. */
@@ -94,7 +96,7 @@ export class Director {
     if (this.reduced) return;
     if (slot) this.scene?.sparks(this.center(slot), 14, 520, ["#17130d"]);
     const broken = combo && paintWall(combo);
-    if (broken) this.scene?.blast({ rect: this.rect(combo), texture: broken, from: this.center(combo), material: "concrete", side: "transparent", power: 0 });
+    if (broken) this.scene?.blast({ rect: this.rect(combo), texture: broken, from: this.center(combo), material: "concrete", side: null, power: 0 });
     this.scene?.recoil();
     if (wall) {
       const hit = timedOut ? "1.16" : "1.05";
@@ -107,14 +109,14 @@ export class Director {
         { transform: "none" },
       ], 460);
     }
-    if (timedOut) this.shake(16, 380);
+    if (timedOut) this.kick(18);
   }
 
   star(el: Element | null, count: number): void {
     this.sound.count(count);
     if (!el) return;
     this.scene?.sparks(this.center(el), 26, 640);
-    this.shake(7, 180);
+    this.kick(8);
   }
 
   /** Breaking out: more paper for more stars. */
@@ -129,14 +131,10 @@ export class Director {
     if (key) this.animate(key, [{ transform: "none" }, { transform: "translateY(5px)", offset: 0.35 }, { transform: "none" }], 130);
   }
 
-  private shake(px: number, ms: number): void {
-    const frames = Array.from({ length: 7 }, (_, i): Keyframe => {
-      const left = 1 - i / 6;
-      const side = i % 2 === 0 ? 1 : -1;
-      return { transform: `translate(${(side * px * left).toFixed(1)}px, ${(-side * px * 0.6 * left).toFixed(1)}px)` };
-    });
+  /** One knock that settles. Shaking to and fro would make every edge on the screen flash. */
+  private kick(px: number): void {
     for (const el of this.stage?.querySelectorAll("[data-shakes]") ?? []) {
-      this.animate(el, [...frames, { transform: "none" }], ms, { easing: "linear" });
+      this.animate(el, [{ transform: "none" }, { transform: `translate(${String(-px * 0.5)}px, ${String(px)}px)`, offset: 0.2 }, { transform: "none" }], 300, { easing: "ease-out" });
     }
   }
 

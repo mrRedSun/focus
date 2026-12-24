@@ -19,7 +19,7 @@ function area(p: readonly (readonly [number, number])[]) {
 
 it.each<Material>(["brick", "concrete", "steel"])("cuts a %s wall without gaps or overlaps", (material) => {
   const pieces = cutWall(600, 400, material, seeded());
-  expect(pieces.length).toBeGreaterThan(20);
+  expect(pieces.length).toBeGreaterThan(12);
   expect(pieces.reduce((sum, p) => sum + area(p), 0)).toBeCloseTo(600 * 400, 0);
 });
 

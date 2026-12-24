@@ -30,17 +30,21 @@ export interface Chunk {
   /** The middle of the piece on the wall. */
   origin: readonly [number, number];
   texture: HTMLCanvasElement;
-  side: string;
-  outline: string;
+  /** The colour of the slab's edge and thickness; null for flat pieces. */
+  side: string | null;
 }
 
-/** Cuts a wall into pieces of its material, as corner lists in wall coordinates. */
+/**
+ * Cuts a wall into pieces of its material, as corner lists in wall
+ * coordinates. Few and large ones: a stream of small light pieces over a
+ * dark tunnel flickers.
+ */
 export function cutWall(width: number, height: number, material: Material, random: Random): [number, number][][] {
   const pieces: [number, number][][] = [];
   if (material === "brick") {
-    const rows = 7;
+    const rows = 5;
     const h = height / rows;
-    const w = width / 5;
+    const w = width / 4;
     for (let r = 0; r < rows; r++) {
       for (let x = r % 2 === 0 ? 0 : -w / 2; x < width - 1; x += w) {
         const [l, right] = [Math.max(0, x), Math.min(width, x + w)];
@@ -51,7 +55,7 @@ export function cutWall(width: number, height: number, material: Material, rando
   }
   // Concrete breaks into irregular blocks, steel tears into triangles: a
   // grid with moved inner corners, for steel cut along the diagonals.
-  const [cols, rows] = material === "concrete" ? [6, 4] : [5, 4];
+  const [cols, rows] = material === "concrete" ? [5, 3] : [4, 3];
   const grid = Array.from({ length: rows + 1 }, (_, r) =>
     Array.from({ length: cols + 1 }, (_, c): [number, number] => [
       (c / cols) * width + (c > 0 && c < cols ? ((random() - 0.5) * 0.7 * width) / cols : 0),
@@ -76,7 +80,7 @@ export interface Blast {
   /** Where the answer hit, on the canvas. */
   from: { x: number; y: number };
   material: Material;
-  side: string;
+  side: string | null;
   /** 1 for a plain hit, more for a long combo or the last wall. */
   power: number;
 }
@@ -100,47 +104,21 @@ export function blastWall(b: Blast, random: Random): Chunk[] {
       y,
       vx: (dx / dist) * speed,
       vy: (dy / dist) * speed - force * 0.12,
-      zoom: 0.4 + random() * 1.5,
+      zoom: 0.3 + random() * 1.1,
       scale: kx,
       angle: 0,
       spin: (random() - 0.5) * 9,
       tumble: 0,
-      tumbleSpeed: (random() - 0.5) * 16,
+      // Never turns edge-on or shows its dark back, which would flicker too.
+      tumbleSpeed: (random() - 0.5) * 3.2,
       age: 0,
-      life: 0.6 + random() * 0.35,
+      life: 0.5 + random() * 0.25,
       shape: corners.map((p) => [p[0] - cx, p[1] - cy] as const),
       origin: [cx, cy],
       texture: b.texture,
       side: b.side,
-      outline: b.side === "transparent" ? "transparent" : "#17130d",
     };
   });
-}
-
-/** The pressure wave of a hit: the outline of the wall, running outwards. */
-export interface Ring {
-  rect: Rect;
-  color: string;
-  age: number;
-}
-
-const ringLife = 0.38;
-
-export function stepRing(r: Ring, dt: number): boolean {
-  r.age += dt;
-  return r.age < ringLife;
-}
-
-export function drawRing(ctx: CanvasRenderingContext2D, r: Ring): void {
-  const p = r.age / ringLife;
-  const grow = 1 + (1 - (1 - p) ** 3) * 1.3;
-  const { x, y, width, height } = r.rect;
-  ctx.save();
-  ctx.globalAlpha = 1 - p;
-  ctx.strokeStyle = r.color;
-  ctx.lineWidth = 4 + (1 - p) * Math.min(width, height) * 0.09;
-  ctx.strokeRect(x + (width * (1 - grow)) / 2, y + (height * (1 - grow)) / 2, width * grow, height * grow);
-  ctx.restore();
 }
 
 /** Moves a piece; false once it is gone. */
@@ -166,25 +144,26 @@ function trace(ctx: CanvasRenderingContext2D, shape: Chunk["shape"], dx = 0, dy 
 
 export function drawChunk(ctx: CanvasRenderingContext2D, c: Chunk): void {
   ctx.save();
-  ctx.globalAlpha = Math.min(1, ((c.life - c.age) / c.life) * 3);
+  // Solid at the blow, a ghost soon after: many hard edges flying past would flash.
+  ctx.globalAlpha = ((c.life - c.age) / c.life) ** 3;
   ctx.translate(c.x, c.y);
   ctx.rotate(c.angle);
-  const facing = Math.cos(c.tumble);
-  ctx.scale(c.scale, c.scale * (Math.abs(facing) < 0.12 ? 0.12 : facing));
-  ctx.fillStyle = c.side;
-  trace(ctx, c.shape, 5, 9);
-  ctx.fill();
-  trace(ctx, c.shape);
-  ctx.fill();
-  if (facing > 0) {
-    ctx.save();
-    ctx.clip();
-    ctx.drawImage(c.texture, -c.origin[0], -c.origin[1]);
-    ctx.restore();
+  ctx.scale(c.scale, c.scale * Math.cos(c.tumble));
+  if (c.side) {
+    ctx.fillStyle = c.side;
+    trace(ctx, c.shape, 3, 6);
+    ctx.fill();
   }
-  ctx.strokeStyle = c.outline;
-  ctx.lineWidth = 3;
-  ctx.stroke();
+  trace(ctx, c.shape);
+  ctx.save();
+  ctx.clip();
+  ctx.drawImage(c.texture, -c.origin[0], -c.origin[1]);
+  ctx.restore();
+  if (c.side) {
+    ctx.strokeStyle = c.side;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 

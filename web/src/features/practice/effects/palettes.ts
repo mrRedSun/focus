@@ -4,7 +4,8 @@ export type Theme = "light" | "dark";
 
 /**
  * The colours of one scene. The two tunnel tones are close in luminance on
- * purpose: they pass the eye quickly, and strong contrast would flicker.
+ * purpose, and never a saturated red: they pass the eye quickly and would
+ * flash otherwise.
  */
 export interface Palette {
   tunnel: readonly [string, string];
@@ -33,14 +34,14 @@ const light: readonly Palette[] = [
 const dark: readonly Palette[] = [
   { tunnel: ["#163a86", "#1b4295"], text: cream, wall: "#ffc933", ink, accent: "#1a3fc4", sparks: ["#8fb8ff", "#ffc933", cream] },
   { tunnel: ["#065647", "#086353"], text: cream, wall: "#ffe9b8", ink, accent: "#00614a", sparks: ["#4be0b0", "#ffe9b8", "#ffc933"] },
-  { tunnel: ["#873807", "#964108"], text: cream, wall: "#ffd84a", ink, accent: "#a82f00", sparks: ["#ffa14d", "#ffd84a", cream] },
-  { tunnel: ["#8a1335", "#99183d"], text: cream, wall: "#c4f7e8", ink, accent: "#b00f3f", sparks: ["#ff8093", "#c4f7e8", "#ffd84a"] },
+  { tunnel: ["#7d4610", "#8a4e13"], text: cream, wall: "#ffd84a", ink, accent: "#a82f00", sparks: ["#ffa14d", "#ffd84a", cream] },
+  { tunnel: ["#801d52", "#8e225c"], text: cream, wall: "#c4f7e8", ink, accent: "#b00f3f", sparks: ["#ff8093", "#c4f7e8", "#ffd84a"] },
   { tunnel: ["#1d170c", "#2b2110"], text: cream, wall: "#ffe045", ink, accent: "#b32600", sparks: ["#ffe045", "#ff6a3d", cream] },
 ];
 
 const outside: Record<Theme, Palette> = {
   light: { tunnel: ["#ffd84a", "#ffe071"], text: ink, wall: "#fffaf0", ink, accent: "#b23500", sparks: ["#ff4d2e", "#1a3fc4", "#00a37a", "#ffffff", "#ff8f95"] },
-  dark: { tunnel: ["#8a4500", "#9a5000"], text: cream, wall: "#ffe045", ink, accent: "#a82f00", sparks: ["#ffe045", "#ff8093", "#4be0b0", "#8fb8ff", cream] },
+  dark: { tunnel: ["#864a0c", "#96550f"], text: cream, wall: "#ffe045", ink, accent: "#a82f00", sparks: ["#ffe045", "#ff8093", "#4be0b0", "#8fb8ff", cream] },
 };
 
 /** The tunnel at a combo level. */
