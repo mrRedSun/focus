@@ -1,31 +1,38 @@
 import { useEffect, useMemo, useState } from "react";
-import type { GameStatus } from "../api";
+import type { GameName, GamesOverview } from "../api";
 import { Director } from "../effects/director";
 import { readSoundOn, SoundBoard } from "../effects/sound";
 import { useMedia } from "../effects/useMedia";
+import { readLastGame, storeLastGame } from "../game/games";
 import { sceneLevel } from "../game/run";
 import { starProgress } from "../game/score";
 import { answerSession, goOn, isReturning, resumeSession, startSession, type Session } from "../game/session";
 import { materialOf } from "../game/stages";
 import { useAbandon, useStartRound } from "../queries";
+import { usePicture } from "../usePicture";
 import { ArcadeStage, type StageProps } from "./ArcadeStage";
 import { BreakScreen } from "./BreakScreen";
+import { Mastery } from "./Mastery";
 import { PlayScreen } from "./PlayScreen";
 import { ResultScreen } from "./ResultScreen";
 import { StartScreen } from "./StartScreen";
-import { TimesTables } from "./TimesTables";
 import "../arcade.css";
+import "../games.css";
 
 interface Props {
-  status: GameStatus;
+  overview: GamesOverview;
   person: number;
   group: number | null;
   timeZone: string;
+  /** The game the address asks for. */
+  wanted: GameName | null;
+  /** A game begins or goes on: the address should name it. */
+  onPlay: (game: GameName) => void;
   onRefresh: () => void;
 }
 
 /** What the scene shows for each phase of a game. */
-function sceneOf(s: Session | null, status: GameStatus): Pick<StageProps, "level" | "material" | "stars" | "running" | "calm" | "open"> {
+function sceneOf(s: Session | null, { eligibility }: GamesOverview): Pick<StageProps, "level" | "material" | "stars" | "running" | "calm" | "open"> {
   const rest = { level: 0, material: "brick", stars: 0, running: false, calm: false, open: false } as const;
   if (!s) return rest;
   if (s.phase === "done") return { ...rest, material: "steel", stars: s.result.stars, open: s.result.stars > 0 };
@@ -33,7 +40,7 @@ function sceneOf(s: Session | null, status: GameStatus): Pick<StageProps, "level
   return {
     level: sceneLevel(run.combo),
     material: materialOf(round.stage),
-    stars: starProgress(round.score, round.max_score, status.eligibility.stars).earned,
+    stars: starProgress(round.score, round.max_score, eligibility.stars).earned,
     running: s.phase === "play",
     calm: isReturning(round),
     open: false,
@@ -41,7 +48,7 @@ function sceneOf(s: Session | null, status: GameStatus): Pick<StageProps, "level
 }
 
 /** One game after another for one person and group: the phases and what connects them. */
-export function Arcade({ status, person, group, timeZone, onRefresh }: Props) {
+export function Arcade({ overview, person, group, timeZone, wanted, onPlay, onRefresh }: Props) {
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const [sound] = useState(() => new SoundBoard(readSoundOn()));
   useEffect(() => () => { sound.close(); }, [sound]);
@@ -52,21 +59,32 @@ export function Arcade({ status, person, group, timeZone, onRefresh }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const start = useStartRound();
   const abandon = useAbandon();
-  const { active, eligibility } = status;
+  const [picked, setPicked] = useState<GameName | null>(null);
+  const { active, eligibility, games } = overview;
   const waiting = useMemo(() => (active && active.id !== leftId ? resumeSession(active, 0) : null), [active, leftId]);
-  const session = own ?? waiting;
+  // A running clock does not wait for a click, unless the address asks for another game.
+  const session = own ?? (waiting?.phase === "play" && (wanted ?? waiting.round.game) === waiting.round.game ? waiting : null);
+  const [last] = useState(readLastGame);
+  const chosen = picked ?? wanted ?? waiting?.round.game ?? last ?? "multiplication";
+  // Here, and not on the play screen: the next flag loads during a break, and before a game goes on.
+  const picture = usePicture((session?.phase === "done" ? null : (session ?? waiting)?.round.image) ?? null);
 
-  const begin = async (): Promise<boolean> => {
+  const begin = async (game: GameName): Promise<boolean> => {
     setNotice(null);
+    setPicked(game);
+    storeLastGame(game);
     try {
-      setOwn(startSession(await start.mutateAsync({ person, group }), Date.now()));
+      const now = Date.now();
+      if (!own && waiting?.round.game === game) setOwn(waiting.phase === "ready" ? goOn(waiting, now) : waiting);
+      else setOwn(startSession(await start.mutateAsync({ person, group, game }), Date.now()));
+      onPlay(game);
       return true;
     } catch {
       return false; // start.error is shown
     }
   };
 
-  const leave = (id: string, message: string) => {
+  const leave = (id: string, message: string | null) => {
     setLeftId(id);
     setOwn(null);
     setNotice(message);
@@ -75,14 +93,24 @@ export function Arcade({ status, person, group, timeZone, onRefresh }: Props) {
 
   return (
     <>
-      <ArcadeStage director={director} reduced={reduced} {...sceneOf(session, status)}>
+      <ArcadeStage director={director} reduced={reduced} {...sceneOf(session, overview)}>
         {!session ? (
-          <StartScreen eligibility={eligibility} notice={notice} error={start.error?.message} starting={start.isPending} onStart={begin} />
+          <StartScreen
+            overview={overview}
+            chosen={chosen}
+            waiting={waiting}
+            notice={notice}
+            error={start.error?.message}
+            starting={start.isPending}
+            onChoose={setPicked}
+            onStart={() => begin(chosen)}
+          />
         ) : session.phase === "play" ? (
           <PlayScreen
             key={session.round.id}
             session={session}
             steps={eligibility.stars}
+            picture={picture}
             onAnswered={(result, given) => { setOwn(answerSession(session, result, given, eligibility.stars, Date.now())); }}
             onLost={(message) => { leave(session.round.id, message); }}
             onGiveUp={() => {
@@ -101,13 +129,14 @@ export function Arcade({ status, person, group, timeZone, onRefresh }: Props) {
             reduced={reduced}
             starting={start.isPending}
             error={start.error?.message}
-            onAgain={() => void begin()}
+            onAgain={() => void begin(session.answer.round.game)}
+            onOther={() => { leave(session.answer.round.id, null); }}
           />
-        ) : (
+        ) : session.phase === "break" ? (
           <BreakScreen key={session.round.stage} session={session} steps={eligibility.stars} onGoOn={() => { setOwn(goOn(session, Date.now())); }} />
-        )}
+        ) : null}
       </ArcadeStage>
-      {(!session || session.phase === "done") && <TimesTables cells={status.mastery} />}
+      {(!session || session.phase === "done") && <Mastery person={person} game={session ? session.answer.round.game : chosen} games={games} open={!session && waiting !== null} />}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { maxSpeedPoints } from "../game/score";
 import type { Hit } from "../game/session";
 import { BlockText } from "./BlockText";
 
@@ -13,7 +14,7 @@ export function HitCallout({ hit }: { hit: Hit }) {
         <p className="ar-points" aria-hidden>
           <b>+{points - speedPoints}</b>
           <b data-quick={callout.quick}>
-            +{speedPoints} {callout.quick ? "full speed!" : "speed"}
+            +{speedPoints} {speedPoints === maxSpeedPoints ? "full speed!" : callout.quick ? "quick!" : "speed"}
           </b>
         </p>
       )}

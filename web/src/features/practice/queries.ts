@@ -1,17 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { todayKeys } from "@/features/today/queries";
-import { practiceApi } from "./api";
+import { practiceApi, type GameName } from "./api";
 
 export const practiceKeys = {
   all: ["practice"] as const,
-  status: (person: number, group: number | null) => [...practiceKeys.all, person, group] as const,
+  games: (person: number, group: number | null) => [...practiceKeys.all, person, "games", group] as const,
+  mastery: (person: number, game: GameName) => [...practiceKeys.all, person, "mastery", game] as const,
 };
 
-export function useGameStatus(person: number | null, group: number | null) {
+export function useGames(person: number | null, group: number | null) {
   return useQuery({
-    queryKey: practiceKeys.status(person ?? 0, group),
-    queryFn: ({ signal }) => practiceApi.status(person ?? 0, group, signal),
+    queryKey: practiceKeys.games(person ?? 0, group),
+    queryFn: ({ signal }) => practiceApi.games(person ?? 0, group, signal),
     enabled: person !== null,
+  });
+}
+
+export function useMastery(person: number, game: GameName) {
+  return useQuery({
+    queryKey: practiceKeys.mastery(person, game),
+    queryFn: ({ signal }) => practiceApi.mastery(person, game, signal),
   });
 }
 
@@ -22,7 +30,7 @@ function useRefresh() {
 }
 
 export function useStartRound() {
-  return useMutation({ mutationFn: ({ person, group }: { person: number; group: number | null }) => practiceApi.start(person, group) });
+  return useMutation({ mutationFn: ({ person, group, game }: { person: number; group: number | null; game: GameName }) => practiceApi.start(person, group, game) });
 }
 
 export function useAnswer() {

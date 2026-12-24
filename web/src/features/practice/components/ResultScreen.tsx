@@ -19,6 +19,8 @@ interface Props {
   starting: boolean;
   error: string | undefined;
   onAgain: () => void;
+  /** Back to the choice of games. */
+  onOther: () => void;
 }
 
 /** The pieces of the last wall clear the view first. */
@@ -26,7 +28,7 @@ const wallFallsMs = 450;
 
 const titles = ["The wall held", "You broke through", "You broke through", "Great escape", "Great escape", "Total demolition"];
 
-export function ResultScreen({ session, steps, timeZone, reduced, starting, error, onAgain }: Props) {
+export function ResultScreen({ session, steps, timeZone, reduced, starting, error, onAgain, onOther }: Props) {
   const { answer, result, bestCombo, misses, playedMs } = session;
   const director = useDirector();
   const hero = useRef<HTMLDivElement>(null);
@@ -109,6 +111,9 @@ export function ResultScreen({ session, steps, timeZone, reduced, starting, erro
         <SlabButton focus describedBy="ar-result-text" onClick={onAgain} disabled={starting}>
           Play again
         </SlabButton>
+        <button type="button" className="ar-link" onClick={onOther}>
+          Choose a game
+        </button>
         <Link to="/" className="ar-link">
           Back to Today
         </Link>

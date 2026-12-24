@@ -80,6 +80,12 @@ export class SoundBoard {
     this.crunch(0.1, 0.25, 420);
   }
 
+  /** Another kind of question. */
+  turn(): void {
+    this.tone(330, { for: 0.12, gain: 0.16, type: "square" });
+    this.tone(494, { at: 0.08, for: 0.2, gain: 0.16, type: "square" });
+  }
+
   lastWall(): void {
     this.tone(65, { for: 0.8, gain: 0.45, type: "sawtooth", slideTo: 130 });
   }

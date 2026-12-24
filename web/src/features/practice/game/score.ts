@@ -17,8 +17,13 @@ export function worth({ limitMs, fullSpeedMs }: Pick<Clock, "limitMs" | "fullSpe
   return answerPoints + Math.round(maxSpeedPoints * left);
 }
 
-/** How much of the speed points makes an answer a quick one. */
-export const quickSpeedPoints = 45;
+/**
+ * Whether an answer was a quick one. Without a full-speed part the points
+ * fall while the player still reads, so fewer of them are quick already.
+ */
+export function isQuick(speedPoints: number, fullSpeedMs: number | null): boolean {
+  return speedPoints >= (fullSpeedMs ? 45 : 33);
+}
 
 /** The last stretch of the clock, in which the scene gets tense. */
 export function dangerMs(limitMs: number): number {
