@@ -3,11 +3,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { SelectedPersonContext } from "@/features/people/selected-person-context";
-import type { AnswerResult, GameStatus, Round } from "./api";
-import { answerResult, doneResult, round, starSteps, wrongResult } from "./fixtures";
+import type { AnswerResult, GameProgress, GamesOverview, MasteryCell, Round } from "./api";
+import { answerResult, capitalRound, doneResult, flagAddress, flagRound, round, starSteps, wrongResult } from "./fixtures";
+import { settleMs } from "./game/input";
 import { PracticePage } from "./PracticePage";
 
-const status = (over: Partial<GameStatus["eligibility"]> = {}, active: Round | null = null): GameStatus => ({
+const progress = (name: GameProgress["name"], total: number, mastered: number): GameProgress => ({ name, total, mastered, good: 6, learning: 5, new: total - mastered - 11 });
+
+const status = (over: Partial<GamesOverview["eligibility"]> = {}, active: Round | null = null): GamesOverview => ({
   eligibility: {
     rewardable: true,
     reason: "",
@@ -20,13 +23,17 @@ const status = (over: Partial<GameStatus["eligibility"]> = {}, active: Round | n
     ...over,
   },
   active,
-  mastery: [
-    { fact: "7x8", level: "learning", attempts: 3, wrong: 2, avg_ms: 6000 },
-    { fact: "3x3", level: "mastered", attempts: 4, wrong: 0, avg_ms: 1000 },
-    { fact: "6x14", level: "good", attempts: 2, wrong: 0, avg_ms: 5000 },
-    { fact: "13x19", level: "learning", attempts: 1, wrong: 1, avg_ms: 20_000 },
-  ],
+  games: [progress("multiplication", 132, 30), progress("flags", 195, 4), progress("capitals", 192, 0), progress("mixed", 519, 34)],
 });
+
+const product = (fact: string, level: MasteryCell["level"], attempts: number, wrong: number): MasteryCell => ({ fact, level, attempts, wrong, avg_ms: 5000, label: fact, answer: "", region: "" });
+const country = (label: string, answer: string, region: string, level: MasteryCell["level"]): MasteryCell => ({ fact: label, label, answer, region, level, attempts: 2, wrong: 1, avg_ms: 3000 });
+
+const mastery: Record<string, MasteryCell[]> = {
+  multiplication: [product("7x8", "learning", 3, 2), product("3x3", "mastered", 4, 0), product("6x14", "good", 2, 0), product("13x19", "learning", 1, 1)],
+  flags: [country("Togo", "Togo", "Africa", "mastered"), country("Chad", "Chad", "Africa", "new"), country("Peru", "Peru", "Americas", "good")],
+  capitals: [country("Togo", "Lomé", "Africa", "mastered")],
+};
 
 interface Call {
   method: string;
@@ -35,7 +42,7 @@ interface Call {
 }
 
 interface Api {
-  status?: GameStatus;
+  status?: GamesOverview;
   first?: Round;
   /** The start call is refused with this message. */
   lostAtStart?: string;
@@ -53,7 +60,9 @@ function mockGame({ status: st = status(), first = round, answers = [], lostAtSt
       const method = init?.method ?? "GET";
       calls.push({ method, path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
       if (path === "/api/me") return reply({ timezone: "UTC" });
-      if (path.startsWith("/api/games/multiplication?")) return reply(st);
+      if (path.startsWith("/api/games?")) return reply(st);
+      const known = /^\/api\/games\/(\w+)\?/.exec(path)?.[1];
+      if (known) return reply({ ...st, mastery: mastery[known] ?? [] });
       if (path.endsWith("/rounds")) return reply(first);
       if (path.endsWith("/start") && lostAtStart) return reply({ error: { code: "conflict", message: lostAtStart } }, 409);
       if (path.endsWith("/start")) return reply({ ...current, remaining_ms: current.limit_ms });
@@ -72,12 +81,12 @@ function mockGame({ status: st = status(), first = round, answers = [], lostAtSt
   return { calls, sent: () => calls.filter((c) => c.path.endsWith("/answers")).map((c) => c.body) };
 }
 
-function renderPage() {
+function renderPage(address = "/practice?group=1") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <SelectedPersonContext.Provider value={{ personId: 7, setPersonId: vi.fn() }}>
-        <MemoryRouter initialEntries={["/practice?group=1"]}>
+        <MemoryRouter initialEntries={[address]}>
           <PracticePage />
         </MemoryRouter>
       </SelectedPersonContext.Provider>
@@ -92,8 +101,35 @@ async function start() {
 
 const result = () => screen.getByRole("status");
 
+const options = (name: RegExp | string = /./) => screen.getByRole("group", { name });
+const option = (name: string) => screen.getByRole("button", { name: new RegExp(name) });
+
+/** Until the question on screen takes a tap: a double tap ends before that. */
+const settle = () => act(() => new Promise((r) => setTimeout(r, settleMs + 20)));
+
+/** A finger that lands and leaves. */
+function tap(el: Element) {
+  fireEvent.pointerDown(el, { button: 0 });
+  fireEvent.click(el, { detail: 1 });
+}
+
 describe("PracticePage", () => {
+  /** The addresses of the pictures the page loaded, and how loading ends. */
+  let pictures: string[];
+  let load: () => Promise<void>;
+
+  beforeEach(() => {
+    pictures = [];
+    load = () => Promise.resolve();
+    // jsdom loads no images.
+    HTMLImageElement.prototype.decode = function decode(this: HTMLImageElement) {
+      pictures.push(new URL(this.src).pathname);
+      return load();
+    };
+  });
+
   afterEach(() => {
+    Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -108,6 +144,55 @@ describe("PracticePage", () => {
       expect(screen.getByText(/1 of 5 rewarded games used today/)).toBeInTheDocument();
       const steps = within(screen.getByRole("list", { name: "What a score earns" })).getAllByRole("listitem");
       expect(steps.map((s) => s.textContent)).toEqual(["1 star:40%1 min", "2 stars:50%2 min", "3 stars:60%3 min", "4 stars:70%4 min", "5 stars:85%5 min"]);
+    });
+
+    it("offers four games with what is mastered of each", async () => {
+      const api = mockGame({ first: capitalRound });
+      renderPage();
+      const games = await screen.findAllByRole("radio");
+      expect(games.map((g) => g.getAttribute("aria-label"))).toEqual(["Multiplication", "Flags", "Capitals", "Mixed"]);
+      expect(screen.getByRole("radio", { name: "Flags" })).toHaveAccessibleDescription("4 of 195 mastered");
+      expect(screen.getByRole("radio", { name: "Multiplication" })).toBeChecked();
+      await userEvent.click(screen.getByRole("radio", { name: "Capitals" }));
+      expect(screen.getByText(/See a country, tap its capital/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Start the game" }));
+      expect(await screen.findByRole("group", { name: "Ukraine: what is the capital?" })).toBeInTheDocument();
+      expect(api.calls.find((c) => c.path.endsWith("/rounds"))).toMatchObject({ path: "/api/games/capitals/rounds", body: { person_id: 7, group_id: 1 } });
+    });
+
+    it("offers the last game first, and the one the address names before that", async () => {
+      mockGame({ first: capitalRound });
+      const first = renderPage("/practice?game=capitals");
+      await userEvent.click(await screen.findByRole("button", { name: "Start the game" }));
+      await screen.findByRole("group", { name: /Ukraine/ });
+      first.unmount();
+      const second = renderPage();
+      expect(await screen.findByRole("radio", { name: "Capitals" })).toBeChecked();
+      second.unmount();
+      renderPage("/practice?group=1&game=flags");
+      expect(await screen.findByRole("radio", { name: "Flags" })).toBeChecked();
+    });
+
+    it("starts the chosen game with Enter", async () => {
+      const api = mockGame({ first: flagRound });
+      renderPage("/practice?group=1&game=flags");
+      (await screen.findByRole("radio", { name: "Flags" })).focus();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => { expect(api.calls.some((c) => c.path === "/api/games/flags/rounds")).toBe(true); });
+    });
+
+    it("shows what is known by region, and the three games for the mixed one", async () => {
+      mockGame();
+      renderPage("/practice?game=capitals");
+      const africa = within(await screen.findByRole("region", { name: "Africa" }));
+      expect(africa.getByText("1 of 1 mastered")).toBeInTheDocument();
+      expect(africa.getByRole("listitem")).toHaveTextContent("Togo Lomé: Mastered");
+      await userEvent.click(screen.getByRole("radio", { name: "Flags" }));
+      expect(await screen.findByRole("region", { name: "Americas" })).toHaveTextContent("Peru: Good");
+      expect(screen.getByRole("region", { name: "Africa" })).toHaveTextContent("1 of 2 mastered");
+      await userEvent.click(screen.getByRole("radio", { name: "Mixed" }));
+      const summary = screen.getByRole("region", { name: "Your three games" });
+      expect(summary).toHaveTextContent(/Multiplication30 of 132 mastered.*Flags4 of 195 mastered.*Capitals0 of 192 mastered/);
     });
 
     it("says when a game is practice only", async () => {
@@ -237,6 +322,203 @@ describe("PracticePage", () => {
     });
   });
 
+  describe("flags and capitals", () => {
+    const flag2 = { ...flagRound, seq: 2, options: ["Togo", "Cuba", "Laos", "Oman"], image: flagAddress(2), correct: 1, stage_correct: 1, score: 90 };
+    const right = answerResult({ prompt: flagRound.prompt, expected: "Chad", round: flag2 });
+    const missed = wrongResult({ prompt: flagRound.prompt, expected: "Chad", round: { ...flag2, correct: 0, stage_correct: 0, score: 0, wrong: 1, retry: 1 } });
+
+    const startFlags = async () => {
+      renderPage("/practice?group=1&game=flags");
+      await userEvent.click(await screen.findByRole("button", { name: "Start the game" }));
+      await screen.findByAltText("The flag in question");
+    };
+
+    it("answers with one tap or one key", async () => {
+      const api = mockGame({ first: flagRound, answers: [right, right] });
+      await startFlags();
+      expect(within(options()).getAllByRole("button").map((b) => b.querySelector("b")?.textContent)).toEqual(["Mali", "Chad", "Peru", "Fiji"]);
+      await settle();
+      tap(option("Chad"));
+      await screen.findByText("Cuba");
+      expect(result()).toHaveTextContent("Right! 80 points. Next: Which country's flag is this?");
+      await settle();
+      await userEvent.keyboard("3");
+      await waitFor(() => { expect(api.sent()).toEqual([{ seq: 1, answer: "Chad" }, { seq: 2, answer: "Laos" }]); });
+    });
+
+    it("does not take the second tap of a double tap for the next question", async () => {
+      const api = mockGame({ first: flagRound, answers: [right] });
+      await startFlags();
+      await settle();
+      tap(option("Chad"));
+      tap(option("Chad"));
+      tap(await screen.findByRole("button", { name: /Cuba/ }));
+      await userEvent.keyboard("2");
+      expect(api.sent()).toEqual([{ seq: 1, answer: "Chad" }]);
+    });
+
+    it("shows the right one next to the flag after a miss, also when tapped twice", async () => {
+      const api = mockGame({ first: flagRound, answers: [missed] });
+      await startFlags();
+      await settle();
+      tap(option("Peru"));
+      await screen.findByText("The wall holds");
+      tap(option("Peru"));
+      expect(screen.getByText("The wall holds")).toBeInTheDocument();
+      expect(option("Chad")).toHaveAttribute("data-state", "right");
+      expect(option("Peru")).toHaveAttribute("data-state", "wrong");
+      expect(screen.getByAltText("The flag in question")).toHaveAttribute("src", flagAddress(1));
+      expect(result()).toHaveTextContent("Not quite. The answer is Chad.");
+      await settle();
+      tap(option("Mali"));
+      expect(await screen.findByText("Cuba")).toBeInTheDocument();
+      expect(screen.getByAltText("The flag in question")).toHaveAttribute("src", flagAddress(2));
+      expect(api.sent()).toHaveLength(1);
+    });
+
+    it("starts the clock, and shows the options, only with the flag", async () => {
+      let arrive = () => {};
+      load = () => new Promise((resolve) => { arrive = resolve; });
+      const api = mockGame({ first: flagRound });
+      renderPage("/practice?group=1&game=flags");
+      await userEvent.click(await screen.findByRole("button", { name: "Start the game" }));
+      await waitFor(() => { expect(pictures).toEqual([flagAddress(1)]); });
+      await settle();
+      expect(options()).toHaveAttribute("data-ready", "false");
+      await userEvent.keyboard("2");
+      expect(screen.queryByAltText("The flag in question")).not.toBeInTheDocument();
+      expect(api.calls.some((c) => c.path.endsWith("/start"))).toBe(false);
+      arrive();
+      expect(await screen.findByAltText("The flag in question")).toBeInTheDocument();
+      await waitFor(() => { expect(api.calls.some((c) => c.path.endsWith("/questions/1/start"))).toBe(true); });
+      expect(api.sent()).toEqual([]);
+    });
+
+    it("loads the next flag while a missed one is read", async () => {
+      mockGame({ first: flagRound, answers: [missed] });
+      await startFlags();
+      await settle();
+      tap(option("Peru"));
+      await screen.findByText("The wall holds");
+      expect(pictures).toEqual([flagAddress(1), flagAddress(2)]);
+    });
+
+    it("offers to load a flag again", async () => {
+      load = () => Promise.reject(new Error("offline"));
+      mockGame({ first: flagRound });
+      renderPage("/practice?group=1&game=flags");
+      await userEvent.click(await screen.findByRole("button", { name: "Start the game" }));
+      const again = await screen.findByRole("button", { name: "Try again" }, { timeout: 3000 });
+      expect(pictures).toHaveLength(3);
+      load = () => Promise.resolve();
+      await userEvent.click(again);
+      expect(await screen.findByAltText("The flag in question")).toBeInTheDocument();
+    });
+
+    it("asks for a capital and teaches it", async () => {
+      const next = { ...capitalRound, seq: 2, prompt: "Peru", options: ["Lima", "Quito", "Sucre", "Havana"], wrong: 1, retry: 1 };
+      const api = mockGame({ first: capitalRound, answers: [wrongResult({ prompt: "Ukraine", expected: "Kyiv", round: next }), answerResult({ prompt: "Peru", round: { ...next, seq: 3 } })] });
+      renderPage("/practice?game=capitals");
+      await userEvent.click(await screen.findByRole("button", { name: "Start the game" }));
+      await screen.findByRole("group", { name: "Ukraine: what is the capital?" });
+      await settle();
+      await userEvent.keyboard("4");
+      expect(await screen.findByText("The wall holds")).toBeInTheDocument();
+      expect(result()).toHaveTextContent("Not quite. Ukraine: Kyiv. It comes back later, without a clock: your chance to fix it. Next: Peru: what is the capital?");
+      await settle();
+      await userEvent.keyboard("1");
+      expect(await screen.findByRole("group", { name: "Peru: what is the capital?" })).toBeInTheDocument();
+      expect(screen.getByText("Kyiv")).toBeInTheDocument();
+      await settle();
+      await userEvent.keyboard("1");
+      await waitFor(() => { expect(api.sent()).toEqual([{ seq: 1, answer: "Riga" }, { seq: 2, answer: "Lima" }]); });
+    });
+
+    it("names no country in the page before the answer, apart from the four options", async () => {
+      mockGame({ first: flagRound });
+      await startFlags();
+      const page = document.body.cloneNode(true) as HTMLElement;
+      page.querySelectorAll(".ar-option b").forEach((b) => { b.remove(); });
+      for (const name of flagRound.options) expect(page.innerHTML).not.toContain(name);
+      expect(pictures).toEqual([flagAddress(1)]);
+    });
+  });
+
+  describe("mixed", () => {
+    const mixed = (r: Round, seq: number): Round => ({ ...r, game: "mixed", seq });
+
+    it("changes between typed and tapped answers", async () => {
+      const api = mockGame({
+        first: mixed(round, 1),
+        answers: [
+          answerResult({ round: mixed({ ...flagRound, image: flagAddress(2) }, 2) }),
+          answerResult({ prompt: flagRound.prompt, expected: "Chad", round: mixed({ ...round, prompt: "4 × 9" }, 3) }),
+          wrongResult({ prompt: "4 × 9", expected: "36", round: mixed(capitalRound, 4) }),
+        ],
+      });
+      renderPage("/practice?group=1&game=mixed");
+      expect(await start()).toHaveFocus();
+      expect(document.querySelector(".ar-turn")).toHaveAttribute("data-turned", "true");
+      await userEvent.keyboard("56{Enter}");
+      await screen.findByAltText("The flag in question");
+      expect(options()).toHaveFocus();
+      await settle();
+      await userEvent.keyboard("22");
+      // The second key is not the first digit of the product.
+      const field = await screen.findByLabelText("Answer to 4 × 9");
+      expect(field).toHaveFocus();
+      expect(field).toHaveValue("");
+      await settle();
+      await userEvent.keyboard("35{Enter}");
+      expect(await screen.findByText("The wall holds")).toBeInTheDocument();
+      // Digits for the missed product do not answer the next question.
+      await userEvent.keyboard("1");
+      expect(await screen.findByRole("group", { name: "Ukraine: what is the capital?" })).toBeInTheDocument();
+      expect(api.sent()).toEqual([{ seq: 1, answer: "56" }, { seq: 2, answer: "Chad" }, { seq: 3, answer: "35" }]);
+    });
+  });
+
+  describe("a game in progress", () => {
+    const waiting = { ...flagRound, seq: 14, stage: 2, stage_correct: 3, correct: 13, score: 940 };
+
+    it("goes on where it was", async () => {
+      const api = mockGame({ status: status({}, waiting) });
+      renderPage();
+      expect(await screen.findByRole("radio", { name: "Flags" })).toBeChecked();
+      expect(screen.getByText("Round 2 of 3 is waiting. No clock runs until you go on.")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+      expect(await screen.findByAltText("The flag in question")).toBeInTheDocument();
+      expect(api.calls.some((c) => c.path.endsWith("/rounds"))).toBe(false);
+    });
+
+    it("says that another game ends it", async () => {
+      const api = mockGame({ status: status({}, waiting) });
+      renderPage();
+      await userEvent.click(await screen.findByRole("radio", { name: "Multiplication" }));
+      const go = screen.getByRole("button", { name: "Start the game" });
+      expect(go).toHaveAccessibleDescription("Starting Multiplication ends your Flags game with 940 points.");
+      await userEvent.click(go);
+      expect(await screen.findByLabelText("Answer to 7 × 8")).toBeInTheDocument();
+      expect(api.calls.some((c) => c.path === "/api/games/multiplication/rounds")).toBe(true);
+    });
+
+    it("hides what would help to answer it", async () => {
+      const api = mockGame({ status: status({}, { ...waiting, ...capitalRound }) });
+      renderPage();
+      expect(await screen.findByRole("region", { name: "Your three games" })).toBeInTheDocument();
+      expect(api.calls.some((c) => c.path.startsWith("/api/games/capitals?"))).toBe(false);
+    });
+
+    it("goes on at once when its clock runs, unless the address asks for another game", async () => {
+      mockGame({ status: status({}, { ...waiting, remaining_ms: 4000 }) });
+      const first = renderPage();
+      expect(await screen.findByAltText("The flag in question")).toBeInTheDocument();
+      first.unmount();
+      renderPage("/practice?group=1&game=mixed");
+      expect(await screen.findByRole("radio", { name: "Mixed" })).toBeChecked();
+    });
+  });
+
   describe("rounds", () => {
     it("stops between two rounds until the player goes on", async () => {
       const second = { ...round, seq: 11, prompt: "14 × 6", stage: 2, correct: 10, score: 830, limit_ms: 12_000 };
@@ -290,6 +572,12 @@ describe("PracticePage", () => {
       expect(screen.getByRole("button", { name: "Play again" })).toBeInTheDocument();
     });
 
+    it("leads back to the choice of games", async () => {
+      await finish(doneResult(3));
+      await userEvent.click(screen.getByRole("button", { name: "Choose a game" }));
+      expect(await screen.findByRole("radio", { name: "Multiplication" })).toBeChecked();
+    });
+
     it("celebrates a practice game and says that it earned nothing", async () => {
       const res = doneResult(3);
       const heading = await finish({ ...res, grant: null, no_reward: "not_blocked", round: { ...res.round, rewarded: false } }, { ...last, rewarded: false });
@@ -331,6 +619,27 @@ describe("PracticePage", () => {
         const moved = (animate.mock.contexts as unknown as Element[]).filter((el) => !el.classList.contains("ar-fuse-burnt"));
         if (reduce) expect(moved).toEqual([]);
         else expect(moved.length).toBeGreaterThan(3);
+      } finally {
+        Reflect.deleteProperty(Element.prototype, "animate");
+      }
+    });
+
+    it("answers a flag without any movement when motion is reduced", async () => {
+      vi.spyOn(window, "matchMedia").mockImplementation(
+        (media) => Object.assign(new EventTarget(), { media, matches: media.includes("reduced-motion") }) as unknown as MediaQueryList,
+      );
+      const animate = vi.fn(() => ({ cancel: vi.fn() }));
+      Element.prototype.animate = animate as unknown as Element["animate"];
+      try {
+        const api = mockGame({ first: flagRound, answers: [wrongResult({ expected: "Chad", round: { ...flagRound, seq: 2, image: flagAddress(2) } })] });
+        renderPage("/practice?game=flags");
+        await userEvent.click(await screen.findByRole("button", { name: "Start the game" }));
+        await screen.findByAltText("The flag in question");
+        await settle();
+        await userEvent.keyboard("1");
+        await screen.findByText("The wall holds");
+        expect(api.sent()).toHaveLength(1);
+        expect((animate.mock.contexts as unknown as Element[]).filter((el) => !el.classList.contains("ar-fuse-burnt"))).toEqual([]);
       } finally {
         Reflect.deleteProperty(Element.prototype, "animate");
       }

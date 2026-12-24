@@ -1,5 +1,9 @@
 import { http, withQuery } from "@/lib/api/client";
 
+export type GameName = "multiplication" | "flags" | "capitals" | "mixed";
+
+export type QuestionKind = "number" | "choice";
+
 export type Level = "new" | "learning" | "good" | "mastered";
 
 export type NoRewardReason = "" | "no_group" | "shadow" | "not_blocked" | "cap_reached" | "block_ends" | "low_score";
@@ -33,14 +37,20 @@ export interface Eligibility {
  */
 export interface Round {
   id: string;
-  game: string;
+  game: GameName;
   group_id: number | null;
   status: "active" | "won" | "expired" | "abandoned";
   rewarded: boolean;
   seq: number;
+  /** The game the current question is from, which a mixed game changes; empty when the game is over. */
+  question_game: Exclude<GameName, "mixed"> | "";
   /** How the question is answered; empty when the game is over. */
-  kind: "number" | "choice" | "";
+  kind: QuestionKind | "";
   prompt: string;
+  /** What a choice offers; otherwise empty. */
+  options: string[];
+  /** Where the flag of a flag question is; the address does not name the country. */
+  image: string | null;
   correct: number;
   total: number;
   answered: number;
@@ -66,16 +76,28 @@ export interface Round {
 
 export interface MasteryCell {
   fact: string;
+  /** "France", or "7 × 8". */
+  label: string;
+  answer: string;
+  /** Empty for products. */
+  region: string;
   level: Level;
   attempts: number;
   wrong: number;
   avg_ms: number;
 }
 
-export interface GameStatus {
+/** How many facts of a game are known how well. */
+export interface GameProgress extends Record<Level, number> {
+  name: GameName;
+  total: number;
+}
+
+export interface GamesOverview {
   eligibility: Eligibility;
   active: Round | null;
-  mastery: MasteryCell[];
+  /** In the order they are offered. */
+  games: GameProgress[];
 }
 
 export interface GameResult {
@@ -89,8 +111,8 @@ export interface GameResult {
 export interface AnswerResult {
   correct: boolean;
   prompt: string;
-  /** The right answer. A number from older servers, text from newer ones. */
-  expected: number | string;
+  /** The right answer. */
+  expected: string;
   points: number;
   /** The part of points that was for speed. */
   speed_points: number;
@@ -104,12 +126,14 @@ export interface AnswerResult {
   no_reward: NoRewardReason;
 }
 
-const game = "multiplication";
-
 export const practiceApi = {
-  status: (person: number, group: number | null, signal?: AbortSignal) =>
-    http.get<GameStatus>(withQuery(`/api/games/${game}`, { person, group: group ?? undefined }), signal),
-  start: (person: number, group: number | null) =>
+  games: (person: number, group: number | null, signal?: AbortSignal) =>
+    http.get<GamesOverview>(withQuery("/api/games", { person, group: group ?? undefined }), signal),
+  /** What the player knows of one game, with the answers. */
+  mastery: (person: number, game: GameName, signal?: AbortSignal) =>
+    http.get<{ mastery: MasteryCell[] }>(withQuery(`/api/games/${game}`, { person }), signal).then((r) => r.mastery),
+  /** Continues a round of the same game; one of another game ends. */
+  start: (person: number, group: number | null, game: GameName) =>
     http.post<Round>(`/api/games/${game}/rounds`, { person_id: person, group_id: group }),
   /** Starts the clock of the question now on screen; repeating it returns the running clock. */
   startClock: (id: string, seq: number) => http.post<Round>(`/api/games/rounds/${id}/questions/${String(seq)}/start`, {}),

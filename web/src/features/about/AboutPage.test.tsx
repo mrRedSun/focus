@@ -47,7 +47,7 @@ describe("AboutPage", () => {
     expect(within(card("Your thresholds")).getByText(/up to 1.5 MB a minute, music marker valid 10 min/)).toBeInTheDocument();
     expect(within(card("Blocking in your groups")).getByText(/After 35 min a day, blocked until the reset at 05:00/)).toBeInTheDocument();
     expect(within(card("Blocking in your groups")).getByText(/would be blocked for 1 h 30 min/)).toBeInTheDocument();
-    expect(within(card("What a won round earns")).getByText("4 min per won round, at most 1 rewarded round a day")).toBeInTheDocument();
+    expect(within(card("What a game earns")).getByText("Up to 4 min per game, at most 1 rewarded game a day")).toBeInTheDocument();
     expect(within(card("Co-hosted (teaches addresses)")).getByText("gvt1.com", { exact: false, selector: "p" })).toBeInTheDocument();
     expectExplanation();
   });

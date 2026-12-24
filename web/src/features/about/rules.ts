@@ -15,10 +15,16 @@ export const maxCauses = 4;
 export const silentMin = 10;
 /** internal/collector/collector.go, rawRetention. */
 export const rawDays = 30;
-/** internal/game/game.go, RoundSize. */
+/** internal/game/rules.go, Stages: the rounds of a game. */
+export const gameRounds = 3;
+/** internal/game/rules.go, StageSize. */
 export const roundQuestions = 10;
-/** internal/service/games.go, RoundLifetime. */
-export const roundLimitMin = 15;
+/** internal/game/rules.go, rightPoints and speedPoints. */
+export const questionPoints = { right: 50, speed: 50 };
+/** internal/game/rules.go, starPercents. */
+export const starPercents = [40, 50, 60, 70, 85];
+/** internal/game/rules.go, Lifetime. */
+export const gameLimitMin = 20;
 /** internal/enforce/plan.go, MaxAddressesPerGroup. */
 export const maxBlockedAddresses = 256;
 /** internal/enforce/runner.go, RefreshFor: a block lives this many polls. */

@@ -58,6 +58,14 @@ export class Director {
     if (typed && slot) this.scene?.sparks(this.center(slot), 5, 420);
   }
 
+  /** One of the options is taken: it goes down like a key and strikes sparks. */
+  choose(option: Element | null): void {
+    this.sound.key();
+    if (!option) return;
+    this.press(option);
+    this.scene?.sparks(this.center(option), 8, 520);
+  }
+
   /** The hammer goes back while the server checks the answer. */
   windUp(wall: HTMLElement | null): void {
     if (wall) this.animate(wall, [{ transform: "scale(1)" }, { transform: "scale(0.96)" }], 110, { easing: "ease-out", fill: "forwards" });

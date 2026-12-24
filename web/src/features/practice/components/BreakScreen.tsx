@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef } from "react";
 import type { StarStep } from "../api";
 import { useDirector } from "../effects/director-context";
-import type { BreakSession, ReadySession } from "../game/session";
+import type { BreakSession } from "../game/session";
 import { materialOf, stageContents } from "../game/stages";
 import { BlockText } from "./BlockText";
 import { SlabButton } from "./SlabButton";
 import { StarTrack } from "./StarTrack";
 
 interface Props {
-  session: BreakSession | ReadySession;
+  session: BreakSession;
   steps: readonly StarStep[];
   onGoOn: () => void;
 }
@@ -24,11 +24,10 @@ export function BreakScreen({ session, steps, onGoOn }: Props) {
   useLayoutEffect(() => {
     if (wall.current) director.aimAt(wall.current);
   });
-  const { round } = session;
+  const { round, cleared } = session;
   const material = materialOf(round.stage);
   const contents = stageContents(round.game, round.stage);
-  const cleared = session.phase === "break" ? session.cleared : null;
-  const title = cleared ? `Round ${String(cleared.stage)} cleared` : "Your game is waiting";
+  const title = `Round ${String(cleared.stage)} cleared`;
   return (
     <div className="ar-screen ar-break">
       <div id="ar-break-text" className="ar-break-text">
@@ -36,11 +35,9 @@ export function BreakScreen({ session, steps, onGoOn }: Props) {
           <span className="sr-only">{title}. </span>
           <BlockText>{title}</BlockText>
         </h1>
-        {cleared && (
-          <p className="ar-lead">
-            +{cleared.points} points. {misses(cleared.misses)}.
-          </p>
-        )}
+        <p className="ar-lead">
+          +{cleared.points} points. {misses(cleared.misses)}.
+        </p>
       </div>
       <div className="ar-title-area">
         <div
@@ -55,8 +52,8 @@ export function BreakScreen({ session, steps, onGoOn }: Props) {
           <BlockText>{`Round ${String(round.stage)}`}</BlockText>
           <BlockText>{`${material} walls`}</BlockText>
           <p>
-            {contents && `${contents}. `}
-            {round.limit_ms !== null && `${String(round.limit_ms / 1000)} seconds a wall.`}
+            {contents}. {/* The walls of a mixed game have different clocks. */}
+            {round.game !== "mixed" && round.limit_ms !== null && `${String(round.limit_ms / 1000)} seconds a wall.`}
           </p>
         </div>
       </div>
@@ -70,7 +67,7 @@ export function BreakScreen({ session, steps, onGoOn }: Props) {
             onGoOn();
           }}
         >
-          {cleared ? `Start round ${String(round.stage)}` : "Continue"}
+          Start round {round.stage}
         </SlabButton>
       </div>
     </div>

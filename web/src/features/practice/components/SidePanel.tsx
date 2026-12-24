@@ -1,6 +1,7 @@
 import type { Ref } from "react";
 import { missNote, type PlaySession } from "../game/session";
 import { BlockText } from "./BlockText";
+import { Reminder } from "./Reminder";
 
 interface Props {
   session: PlaySession;
@@ -28,9 +29,7 @@ export function SidePanel({ session, holding, countdown, comboRef }: Props) {
               {missNote(miss)}
             </p>
           ) : (
-            <div className="ar-reminder" key={round.seq}>
-              <BlockText>{`${miss.question.prompt} = ${miss.expected}`}</BlockText>
-            </div>
+            <Reminder key={round.seq} question={miss.question} expected={miss.expected} />
           )
         ) : run.combo > 0 ? (
           <div className="ar-combo" key={run.combo}>

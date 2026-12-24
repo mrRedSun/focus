@@ -1,7 +1,7 @@
 import { advance, callout, newRun, sceneLevel, type Run } from "./run";
 
-const right = (run: Run, prompt = "3 × 4") => advance(run, { correct: true, prompt });
-const wrong = (run: Run, prompt = "7 × 8") => advance(run, { correct: false, prompt });
+const right = (run: Run) => advance(run, true);
+const wrong = (run: Run) => advance(run, false);
 const streak = (n: number) => Array.from({ length: n }).reduce<Run>((r) => right(r), newRun);
 
 describe("combo", () => {
@@ -11,13 +11,6 @@ describe("combo", () => {
     const broken = wrong(six);
     expect(broken).toMatchObject({ combo: 0, best: 6 });
     expect(right(broken)).toMatchObject({ combo: 1, best: 6 });
-  });
-
-  it("remembers a missed question once until it is right", () => {
-    const missed = wrong(wrong(newRun));
-    expect(missed.toFix).toEqual(["7 × 8"]);
-    expect(right(missed, "3 × 4").toFix).toEqual(["7 × 8"]);
-    expect(right(missed, "7 × 8").toFix).toEqual([]);
   });
 });
 
@@ -29,8 +22,7 @@ describe("sceneLevel", () => {
 
 describe("callout", () => {
   const call = (before: Run, over: Partial<Parameters<typeof callout>[2]> = {}) => {
-    const answer = { prompt: "3 × 4", speedPoints: 10, newStar: null, ...over };
-    return callout(before, right(before, answer.prompt), answer);
+    return callout(before, right(before), { returning: false, quick: false, newStar: null, ...over });
   };
 
   it("names a new level, and a plain hit in between", () => {
@@ -41,13 +33,12 @@ describe("callout", () => {
   });
 
   it("puts a star before a repaired question, and that before a level", () => {
-    const before = wrong(streak(3));
-    expect(call(before, { prompt: "7 × 8" })).toMatchObject({ text: "Fixed!", kind: "fixed" });
-    expect(call(before, { prompt: "7 × 8", newStar: 2 })).toMatchObject({ text: "Star 2!", kind: "star" });
+    const before = streak(1);
+    expect(call(before, { returning: true })).toMatchObject({ text: "Fixed!", kind: "fixed" });
+    expect(call(before, { returning: true, newStar: 2 })).toMatchObject({ text: "Star 2!", kind: "star" });
   });
 
   it("marks quick answers", () => {
-    expect(call(newRun, { speedPoints: 45 }).quick).toBe(true);
-    expect(call(newRun, { speedPoints: 44 }).quick).toBe(false);
+    expect(call(newRun, { quick: true }).quick).toBe(true);
   });
 });

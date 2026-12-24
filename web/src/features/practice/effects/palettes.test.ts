@@ -1,6 +1,6 @@
 import type { SceneLevel } from "../game/run";
 import { contrast, luminance, parseHex, redShare } from "./color";
-import { outsidePalette, tunnelPalette, type Palette, type Theme } from "./palettes";
+import { gameColors, outsidePalette, tunnelPalette, type Palette, type Theme } from "./palettes";
 
 const all = (["light", "dark"] as Theme[]).flatMap((theme): [string, Palette][] => [
   ...([0, 1, 2, 3, 4] as SceneLevel[]).map((l): [string, Palette] => [`${theme} level ${String(l)}`, tunnelPalette(theme, l)]),
@@ -20,4 +20,8 @@ describe.each(all)("%s", (_, p) => {
     expect(Math.abs(a - b)).toBeLessThan(0.1);
     for (const tone of p.tunnel) expect(redShare(parseHex(tone))).toBeLessThan(0.8);
   });
+});
+
+it("keeps the ink readable on the wall of every game", () => {
+  for (const color of Object.values(gameColors)) expect(contrast(parseHex(tunnelPalette("light", 0).ink), parseHex(color))).toBeGreaterThan(7);
 });

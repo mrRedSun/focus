@@ -409,8 +409,10 @@ end
 - On a blocked card ("Earn 5 minutes", with the group's reward) and on the
   Practice page. There are four games: multiplication, flags (which
   country's flag is this?), capitals, and mixed, which asks at least three
-  questions of each in every stage. The dashboard offers multiplication so
-  far; the rest is in the API.
+  questions of each in every stage. The page opens with the last game played,
+  or the one its address names (`/practice?group=1&game=flags`). A round in
+  progress can be continued there; the page says when another game would end
+  it.
 - A round is one whole game: three stages of ten questions, each harder. All
   numbers are in `internal/game/rules.go`. The dashboard calls the whole a
   game and its stages rounds.
@@ -455,10 +457,21 @@ end
     effects. The loop sleeps when nothing moves, when the page is hidden and
     with reduced motion, which shows a still scene and no shakes or flights.
   - A question is a pair of parts, `Face` (what is on the wall) and `Answer`
-    (the control), chosen by its `kind` in `components/questions.ts`.
+    (the control), chosen by its `kind` in `components/questions.ts`. A
+    choice shows a flag or a country and four options, for a tap or the keys
+    1 to 4.
   - The clock of a question starts when its wall has landed. After a miss
-    the right answer stays for two seconds or until the next key or tap, and
-    the next clock waits for that.- Flags and capitals offer four options, in a new order each time. The
+    the right answer stays for two seconds (2.8 for a choice) or until the
+    next key or tap, and the next clock waits for that.
+  - A flag is loaded before its wall appears, during the break or the miss
+    before it if there is one. Until then there are no options and no clock.
+  - One tap answers a choice, so for 350 ms a new question takes no input
+    when it, or the one before, is a choice: the second tap of a double tap
+    is not an answer.
+  - In a mixed game each wall has the sign of its game, and a sound tells
+    that the game changes. Nothing else bright moves through the tunnel then:
+    on top of the flying pieces it would flash more than three times a second.
+- Flags and capitals offer four options, in a new order each time. The
   wrong ones come from the same region (from others only if it is too
   small) and in the last stage of the flags game from the six flags that look
   most like the right one. They never could be right as well: flags that look the same (Chad
@@ -479,8 +492,10 @@ end
   belongs to. A mixed round
   reads and writes the records of each question's own game and has none
   itself.
-  The page shows the products of each stage in a grid (new, learning, good,
-  mastered), between games only, because it holds the answers.
+  The page shows the products of each stage in a grid and the countries by
+  region (new, learning, good, mastered), between games only, because it
+  holds the answers. For mixed, and while a round waits to be continued, it
+  shows only the numbers of each game.
   The play screen shows how many missed questions still wait to be answered.
 - The server generates the questions and checks every answer; the browser
   sees only the current question (prompt, options, the address of its image)

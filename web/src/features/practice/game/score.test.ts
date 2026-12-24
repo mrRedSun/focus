@@ -1,5 +1,5 @@
 import { starSteps } from "../fixtures";
-import { breakLength, dangerMs, starProgress, tension, worth } from "./score";
+import { breakLength, dangerMs, isQuick, starProgress, tension, worth } from "./score";
 
 describe("worth", () => {
   it("falls evenly from the start without a full-speed part", () => {
@@ -10,6 +10,13 @@ describe("worth", () => {
   it("stays full for the first seconds and then falls evenly to the limit", () => {
     const clock = { limitMs: 25_000, fullSpeedMs: 5000 };
     expect([25_000, 20_000, 10_000, 0].map((left) => worth(clock, left))).toEqual([100, 100, 75, 50]);
+  });
+});
+
+describe("isQuick", () => {
+  it("asks for less when the points fall from the start", () => {
+    expect([isQuick(45, 5000), isQuick(44, 5000)]).toEqual([true, false]);
+    expect([isQuick(33, 0), isQuick(32, 0), isQuick(0, null)]).toEqual([true, false, false]);
   });
 });
 

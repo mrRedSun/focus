@@ -1,10 +1,13 @@
 import type { AnswerResult, GameResult, Round, StarStep } from "../api";
 import { advance, callout, newRun, type Callout, type Run } from "./run";
-import { starProgress } from "./score";
+import { isQuick, starProgress } from "./score";
+import { answerText, questionText } from "./words";
 
 /** A right answer, as the screen reacts to it. */
 export interface Hit {
   kind: "hit";
+  /** The question as it was asked. */
+  question: Round;
   callout: Callout;
   points: number;
   speedPoints: number;
@@ -15,7 +18,7 @@ export interface Miss {
   kind: "miss";
   /** The question as it was asked. */
   question: Round;
-  /** Empty when nothing was typed in time. */
+  /** Empty when nothing was answered in time. */
   given: string;
   expected: string;
   timedOut: boolean;
@@ -80,7 +83,7 @@ export function goOn(s: ReadySession | BreakSession, now: number): PlaySession {
 }
 
 export function answerSession(s: PlaySession, answer: AnswerResult, given: string, steps: readonly StarStep[], now: number): Session {
-  const run = advance(s.run, answer);
+  const run = advance(s.run, answer.correct);
   const { round } = answer;
   const playedMs = s.playedMs === null ? null : s.playedMs + now - s.since;
   if (answer.result) {
@@ -101,9 +104,15 @@ export function answerSession(s: PlaySession, answer: AnswerResult, given: strin
 function hitOf(s: PlaySession, run: Run, answer: AnswerResult, steps: readonly StarStep[]): Hit {
   const before = starProgress(s.round.score, s.round.max_score, steps).earned;
   const after = starProgress(answer.round.score, answer.round.max_score, steps).earned;
+  const { round: question } = s;
   return {
     kind: "hit",
-    callout: callout(s.run, run, { prompt: answer.prompt, speedPoints: answer.speed_points, newStar: after > before ? after : null }),
+    question,
+    callout: callout(s.run, run, {
+      returning: isReturning(question),
+      quick: isQuick(answer.speed_points, question.full_speed_ms),
+      newStar: after > before ? after : null,
+    }),
     points: answer.points,
     speedPoints: answer.speed_points,
   };
@@ -114,10 +123,11 @@ function missOf(s: PlaySession, answer: AnswerResult, given: string): Miss {
     kind: "miss",
     question: s.round,
     given,
-    expected: String(answer.expected),
+    expected: answer.expected,
     timedOut: answer.timed_out,
     endedCombo: s.run.combo,
-    again: answer.round.prompt === answer.prompt,
+    // With no other question left in the round, the missed one is next.
+    again: s.round.stage_correct === s.round.stage_total - 1,
   };
 }
 
@@ -131,6 +141,12 @@ export function isReturning(round: Round): boolean {
   return round.limit_ms === null;
 }
 
+/** The game a mixed game changes to with this question; null while it stays the same. */
+export function turnOf({ round, last }: PlaySession): Round["question_game"] | null {
+  if (round.game !== "mixed" || round.question_game === last?.question.question_game) return null;
+  return round.question_game;
+}
+
 export function missNote(miss: Miss): string {
   return miss.again ? "Here it is again, without a clock." : "It comes back later, without a clock: your chance to fix it.";
 }
@@ -139,9 +155,9 @@ export function missNote(miss: Miss): string {
 export function announcement(s: Session | null): string {
   if (s?.phase !== "play" || !s.last) return "";
   const { last, round } = s;
-  const next = `${isLast(round) ? "Last question" : "Next"}: ${round.prompt}`;
+  const next = `${isLast(round) ? "Last question" : "Next"}: ${questionText(round)}`;
   if (last.kind === "miss") {
-    return `${last.timedOut ? "Time is up." : "Not quite."} ${last.question.prompt} = ${last.expected}. ${missNote(last)} ${next}`;
+    return `${last.timedOut ? "Time is up." : "Not quite."} ${answerText(last.question, last.expected)} ${missNote(last)} ${next}`;
   }
   const parts = ["Right!"];
   if (last.points > 0) parts.push(`${String(last.points)} points.`);

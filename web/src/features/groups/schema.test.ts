@@ -9,7 +9,7 @@ function errors(f: GroupForm): Record<string, string> {
 const valid: GroupForm = { ...emptyGroup, name: "News", domains: [{ suffix: "news.example", class: "strong" }] };
 
 describe("groupSchema", () => {
-  it("starts a new group with 5 minutes per won round, 5 rounds a day", () => {
+  it("starts a new group with up to 5 minutes per game, 5 rewarded games a day", () => {
     expect(emptyGroup.reward).toEqual({ minutes: 5, rounds: 5 });
   });
 

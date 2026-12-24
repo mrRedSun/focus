@@ -37,14 +37,14 @@ export function EnforcementFields({ form }: { form: UseFormReturn<GroupForm> }) 
       <NumberField
         form={form}
         name="reward.minutes"
-        label="Minutes per won round"
-        hint="A won multiplication round lifts the block for this long, never past its end."
+        label="Most minutes per game"
+        hint="A perfect practice game lifts the block for up to this long. The score decides: each of five stars is a fifth."
         error={form.formState.errors.reward?.minutes?.message}
       />
       <NumberField
         form={form}
         name="reward.rounds"
-        label="Rewarded rounds per day"
+        label="Rewarded games per day"
         hint="0 means no limit. Practice past it earns nothing."
         error={form.formState.errors.reward?.rounds?.message}
       />

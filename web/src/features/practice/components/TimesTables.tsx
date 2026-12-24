@@ -1,5 +1,5 @@
 import type { MasteryCell } from "../api";
-import { MasteryGrid, MasteryLegend } from "./MasteryGrid";
+import { MasteryGrid } from "./MasteryGrid";
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -10,17 +10,12 @@ const parts = [
   { title: "Round 3: 13 to 19", rows: range(13, 19), columns: range(13, 19) },
 ];
 
-/** What the player knows already. Only shown between games, because it holds the answers. */
 export function TimesTables({ cells }: { cells: MasteryCell[] }) {
   return (
-    <section className="ar-tables" aria-labelledby="ar-tables-title">
-      <h2 id="ar-tables-title">Times tables</h2>
-      <div className="ar-tables-parts">
-        {parts.map((p) => (
-          <MasteryGrid key={p.title} {...p} cells={cells} />
-        ))}
-      </div>
-      <MasteryLegend />
-    </section>
+    <div className="ar-tables-parts">
+      {parts.map((p) => (
+        <MasteryGrid key={p.title} {...p} cells={cells} />
+      ))}
+    </div>
   );
 }

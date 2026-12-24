@@ -1,3 +1,4 @@
+import type { GameName } from "../api";
 import type { SceneLevel } from "../game/run";
 
 export type Theme = "light" | "dark";
@@ -43,6 +44,9 @@ const outside: Record<Theme, Palette> = {
   light: { tunnel: ["#ffd84a", "#ffe071"], text: ink, wall: "#fffaf0", ink, accent: "#b23500", sparks: ["#ff4d2e", "#1a3fc4", "#00a37a", "#ffffff", "#ff8f95"] },
   dark: { tunnel: ["#864a0c", "#96550f"], text: cream, wall: "#ffe045", ink, accent: "#a82f00", sparks: ["#ffe045", "#ff8093", "#4be0b0", "#8fb8ff", cream] },
 };
+
+/** The wall of each game in the picker, and its sign in a mixed game. */
+export const gameColors: Record<GameName, string> = { multiplication: "#ffd23f", flags: "#ffa08f", capitals: "#7df0c0", mixed: "#fff3d6" };
 
 /** The tunnel at a combo level. */
 export function tunnelPalette(theme: Theme, level: SceneLevel): Palette {

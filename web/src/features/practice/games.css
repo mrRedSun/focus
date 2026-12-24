@@ -1,0 +1,513 @@
+/*
+ * What the four games add to arcade.css: the walls to choose from, flags and
+ * country names on a wall, the four options, and what the player knows.
+ */
+
+/* ---- Choosing a game ---- */
+
+.ar-start {
+  justify-content: flex-start;
+  gap: clamp(0.7rem, 1.8svh, 1.6rem);
+}
+
+.ar-start-head {
+  display: grid;
+  max-width: 100%;
+  justify-items: center;
+  gap: 0.6rem;
+}
+
+.ar-start .ar-heading {
+  font-size: clamp(1.9rem, min(8vw, 7svh), 5rem);
+}
+
+.ar-picker-area {
+  width: min(100%, 135rem, 175svh);
+}
+
+.ar-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1rem;
+  padding: 0.25rem 0.5rem 0.75rem 0.25rem;
+}
+
+/* The walls that are not chosen stand further back in the tunnel. */
+.ar-pick {
+  position: relative;
+  display: block;
+  cursor: pointer;
+  touch-action: manipulation;
+  transform: scale(0.9);
+  transition: transform 0.28s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.ar-pick:hover {
+  transform: scale(0.94) rotate(-0.6deg);
+}
+
+.ar-pick:active {
+  transform: scale(0.88);
+  transition-duration: 0.05s;
+}
+
+.ar-pick[data-on="true"] {
+  z-index: 1;
+  transform: scale(1.02);
+}
+
+.ar-pick-wall {
+  height: 100%;
+  align-items: center;
+  container-type: inline-size;
+  animation: ar-arrive 0.46s backwards;
+}
+
+.ar-pick:nth-child(2) .ar-pick-wall {
+  animation-delay: 0.05s;
+}
+
+.ar-pick:nth-child(3) .ar-pick-wall {
+  animation-delay: 0.1s;
+}
+
+.ar-pick:nth-child(4) .ar-pick-wall {
+  animation-delay: 0.15s;
+}
+
+.ar-pick[data-on="true"] .ar-pick-wall {
+  outline: 4px solid #fff;
+  outline-offset: 0;
+}
+
+.arcade .ar-pick:has(:focus-visible) .ar-pick-wall {
+  outline: 4px solid var(--ar-text);
+  outline-offset: 5px;
+}
+
+.ar-pick-sign {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 11cqw 0 7cqw;
+  font-size: 27cqw;
+}
+
+.ar-pick-sign[data-game="mixed"] {
+  font-size: 21cqw;
+}
+
+.ar-pick[data-on="true"] .ar-pick-sign {
+  animation: ar-slam 0.42s backwards cubic-bezier(0.2, 1.7, 0.4, 1);
+}
+
+.ar-pick-name {
+  position: relative;
+  margin-bottom: 6cqw;
+  font-size: 8cqw;
+}
+
+.ar-pick-known {
+  position: relative;
+  display: grid;
+  width: 100%;
+  gap: 0.25rem;
+  padding: 0.35rem 0.5rem 0.4rem;
+  font-size: max(0.75rem, 5cqw);
+  line-height: 1.1;
+  color: var(--ar-key);
+  background: var(--ar-line);
+}
+
+.ar-pick-bar {
+  height: max(0.5rem, 3.4cqw);
+  background: #453c2b;
+}
+
+.ar-pick-waiting {
+  position: absolute;
+  top: -0.6rem;
+  right: -0.35rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8rem;
+  line-height: 1;
+  color: #ffe045;
+  background: var(--ar-line);
+  transform: rotate(3deg);
+}
+
+/* As high as its longest text, so nothing jumps when another game is chosen. */
+.ar-pitch {
+  display: grid;
+  min-height: 2.6rem;
+  max-width: 40rem;
+  align-content: center;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.ar-start .ar-pitch > b {
+  display: contents;
+}
+
+.ar-start .ar-score {
+  width: min(92vw, 46rem);
+  text-align: left;
+}
+
+@media (min-width: 64rem) {
+  .ar-picker {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: clamp(1rem, 2vw, 2.5rem);
+  }
+
+  .ar-picker-area {
+    padding: 0 1rem;
+  }
+
+  .ar-pitch {
+    font-size: clamp(1.1rem, 2.4svh, 1.6rem);
+  }
+
+  .ar-pick-waiting {
+    font-size: 1rem;
+  }
+
+  .ar-start .ar-start-text {
+    font-size: clamp(1rem, 1.9svh, 1.6rem);
+  }
+
+  .ar-start .ar-ladder .ar-star {
+    width: clamp(2.2rem, 4.4svh, 4rem);
+    margin: 0 auto;
+  }
+}
+
+/* ---- Names and flags on a wall ---- */
+
+.ar-lines {
+  display: grid;
+  max-width: 100%;
+  justify-items: center;
+}
+
+.ar-place {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 5cqh;
+  container-type: size;
+}
+
+/* The edge keeps a white flag apart from a light wall. The drawings are 4 to 3. */
+.ar-flag {
+  box-sizing: content-box;
+  width: min(90cqw, 118cqh);
+  aspect-ratio: 4 / 3;
+  padding: 3px;
+  background: var(--ar-line);
+}
+
+.ar-flag img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ar-place[data-solved="true"] {
+  gap: 3.5cqh;
+}
+
+.ar-place[data-solved="true"] .ar-flag {
+  width: min(80cqw, 84cqh);
+}
+
+.ar-solution {
+  color: var(--ar-accent);
+  animation: ar-solve 0.5s 0.32s backwards cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+/* The chosen capital is there at once. */
+.ar-slot:not([data-solved="true"]) .ar-solution {
+  animation: ar-digit 0.2s backwards cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.ar-slot {
+  display: grid;
+  width: 88cqw;
+  height: 32cqh;
+  place-items: center;
+  background: rgb(23 19 13 / 0.14);
+  border-bottom: max(4px, 2cqh) solid var(--ar-ink);
+}
+
+.ar-slot-empty {
+  opacity: 0.7;
+}
+
+.arcade[data-level="4"][data-theme="light"] .ar-wall-area .ar-slot {
+  background: rgb(255 227 79 / 0.16);
+}
+
+/* A flag needs a higher wall than a sum. */
+.ar-play[data-flag="true"] .ar-approach {
+  width: min(100cqw, 136cqh);
+  height: min(100cqh, 94cqw);
+}
+
+.ar-approach[data-stand="far"] {
+  transform: scale(var(--ar-far));
+}
+
+.ar-play[data-kind="choice"] .ar-approach[data-stand="middle"] {
+  transform: scale(0.92);
+}
+
+/* Only seen when the flag takes long. */
+.ar-loading {
+  animation: ar-appear 0.2s 0.5s backwards;
+}
+
+.ar-lost-picture {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+
+/* ---- The sign on a wall of a mixed game ---- */
+
+.ar-turn {
+  position: absolute;
+  bottom: 100%;
+  left: -4px;
+  z-index: 1;
+  padding: 0.4em 0.55em;
+  font-size: min(6cqh, 1.5rem);
+  color: var(--ar-line);
+  background: var(--ar-game);
+  border: 4px solid var(--ar-line);
+  transform-origin: 0 100%;
+}
+
+.ar-turn[data-turned="true"] {
+  font-size: min(8cqh, 2rem);
+  animation: ar-slam 0.4s 0.12s backwards cubic-bezier(0.2, 1.7, 0.4, 1);
+}
+
+/* It stands where the first hint is. */
+@media (max-width: 63.99rem) {
+  .ar-play[data-holding="false"]:has(.ar-turn) .ar-broken {
+    visibility: hidden;
+  }
+}
+
+/* Room for the sign. */
+.ar-play:has(.ar-turn) .ar-approach {
+  max-height: 88cqh;
+}
+
+/* Below the wall, because callouts appear above it. */
+@media (min-width: 64rem) {
+  .ar-turn {
+    top: 100%;
+    bottom: auto;
+    left: -6px;
+    font-size: min(5.5cqh, 3rem);
+    border-width: 6px;
+    transform-origin: 0 0;
+  }
+
+  .ar-turn[data-turned="true"] {
+    font-size: min(7cqh, 4rem);
+  }
+}
+
+/* ---- Four options ---- */
+
+.ar-points b {
+  white-space: nowrap;
+}
+
+
+.ar-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+/* It holds the focus for the keys 1 to 4; there is nothing to point at. */
+.arcade .ar-options:focus-visible {
+  outline: none;
+}
+
+.ar-option {
+  height: clamp(4.4rem, 11.5svh, 6.75rem);
+  font-size: calc(1.25rem * var(--ar-fit));
+  font-weight: 900;
+}
+
+.ar-option span {
+  position: relative;
+  padding: 0 0.4rem;
+}
+
+.ar-option b {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.08;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.ar-option kbd {
+  display: none;
+  font: inherit;
+}
+
+.ar-option[data-state="taken"] span {
+  color: #ffe045;
+  background: #33291a;
+  transform: translateY(5px);
+}
+
+.ar-option[data-state="right"] span {
+  background: #5ff0b4;
+}
+
+.ar-option[data-state="wrong"] span {
+  color: var(--ar-key);
+  background: #8f1024;
+}
+
+.ar-option[data-state="rest"] {
+  opacity: 0.45;
+}
+
+.ar-option[data-state="right"] kbd,
+.ar-option[data-state="wrong"] kbd {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  display: block;
+  padding: 2px;
+  color: var(--ar-key);
+  background: var(--ar-line);
+}
+
+.ar-option svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  stroke-width: 4;
+}
+
+/* The options wait for the flag. */
+.ar-options[data-ready="false"] b {
+  visibility: hidden;
+}
+
+/* ---- What was missed, beside the next question ---- */
+
+.ar-reminder-names {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.95rem;
+  line-height: 1.1;
+}
+
+.ar-reminder-names img {
+  height: 2.4rem;
+  aspect-ratio: 4 / 3;
+}
+
+.ar-reminder-names b {
+  color: #5ff0b4;
+}
+
+@media (min-width: 64rem) {
+  .ar-play[data-kind="choice"] {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 2.3fr) minmax(0, 1.35fr);
+  }
+
+  .ar-options {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: clamp(0.6rem, 1.6svh, 1.2rem);
+  }
+
+  .ar-option {
+    height: clamp(4.5rem, 13.5svh, 10rem);
+    font-size: calc(clamp(1.5rem, min(2vw, 4.2svh), 3.2rem) * var(--ar-fit));
+  }
+
+  .ar-option span {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.7em;
+    justify-items: start;
+    padding: 0 0.7em 0 0;
+    text-align: left;
+  }
+
+  .ar-option kbd,
+  .ar-option[data-state] kbd {
+    position: static;
+    display: grid;
+    width: 2em;
+    height: 100%;
+    place-items: center;
+    color: var(--ar-key);
+    background: var(--ar-line);
+  }
+
+  .ar-option svg {
+    width: 1.3em;
+    height: 1.3em;
+  }
+
+  .ar-reminder-names {
+    display: grid;
+    padding: 0.8rem;
+    font-size: clamp(1.2rem, 1.5vw, 2.2rem);
+  }
+
+  .ar-reminder-names img {
+    width: 100%;
+    height: auto;
+  }
+}
+
+/* ---- What the player knows ---- */
+
+.ar-regions {
+  display: grid;
+  max-width: 130rem;
+  margin: 0 auto 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1.75rem clamp(1.5rem, 3vw, 4rem);
+}
+
+.ar-summary {
+  display: grid;
+  max-width: 90rem;
+  margin: 0 auto 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1.25rem clamp(1.5rem, 3vw, 4rem);
+}
+
+@keyframes ar-appear {
+  0% {
+    opacity: 0;
+  }
+}
+
+/* arcade.css stops all animations; only the walls' places are left. */
+@media (prefers-reduced-motion: reduce) {
+  .ar-approach[data-stand] {
+    transform: none !important;
+  }
+}
