@@ -2,13 +2,16 @@ package game
 
 import (
 	"math/rand/v2"
+	"slices"
+	"time"
 
 	"github.com/mrRedSun/focus/internal/countries"
 )
 
 // geography is what the country games share: a fact is a country (its
-// code), a question has four options, and the wrong ones come from the same
-// region first.
+// code), stage n asks mostly about countries of familiarity tier n, a
+// question has four options, and the wrong ones come from the same region
+// first.
 type geography struct {
 	name      string
 	countries []countries.Country
@@ -17,6 +20,11 @@ type geography struct {
 	// ambiguous reports whether the answers of two countries could both be
 	// right for one question, so they are never offered together.
 	ambiguous func(a, b countries.Country) bool
+	// limits are the time limits by stage.
+	limits [Stages]time.Duration
+	// similar, when set, lists the countries that are hardest to tell from
+	// one: the wrong options of the last stage.
+	similar func(countries.Country) []string
 }
 
 // Name implements Game.
@@ -29,58 +37,60 @@ func (g geography) Sources() []string { return []string{g.name} }
 func (g geography) Facts() []Fact {
 	out := make([]Fact, 0, len(g.countries))
 	for _, c := range g.countries {
-		out = append(out, Fact{Key: c.Code, Label: c.Name, Answer: g.answer(c), Region: string(c.Region)})
+		out = append(out, Fact{Key: c.Code, Label: c.Name, Answer: g.answer(c), Region: string(c.Region), Limit: g.limits[c.Tier-1]})
 	}
 	return out
 }
 
-// countryWeight is Weight, except that countries never asked come in by
-// familiarity: a first round is mostly widely known ones. The others keep a
-// share, which grows as the known ones are learned and lose weight.
-func countryWeight(c countries.Country, s Stat) float64 {
-	if s.Attempts > 0 {
-		return Weight(s)
-	}
-	switch c.Tier {
-	case countries.WidelyKnown:
-		return newWeight
-	case countries.Known:
-		return 0.5
-	default:
-		return 0.2
-	}
-}
-
-// NewItems implements Game: n different countries drawn by weight.
-func (g geography) NewItems(rng *rand.Rand, stats Stats, n int) []Item {
-	seen := stats[g.name]
-	cs := make([]candidate[countries.Country], 0, len(g.countries))
+// NewItems implements Game: different countries drawn by Weight, mostly of
+// the stage's tier. The others keep a share in every stage, so that what
+// was learned in one is practised in all.
+func (g geography) NewItems(rng *rand.Rand, d Draw) []Item {
+	seen, used := d.Stats[g.name], d.used(g.name)
+	var focus, others []candidate[countries.Country]
 	for _, c := range g.countries {
-		cs = append(cs, candidate[countries.Country]{c, countryWeight(c, seen[c.Code])})
+		if used[c.Code] {
+			continue
+		}
+		cand := candidate[countries.Country]{c, Weight(seen[c.Code], g.limits[c.Tier-1])}
+		if int(c.Tier) == d.Stage {
+			focus = append(focus, cand)
+		} else {
+			others = append(others, cand)
+		}
 	}
-	items := make([]Item, 0, n)
-	for _, c := range draw(rng, cs, n) {
+	n := (d.N*focusTenths + 5) / 10 // rounded
+	picked := append(draw(rng, focus, n), draw(rng, others, d.N-n)...)
+	shuffle(rng, picked)
+	items := make([]Item, 0, d.N)
+	for _, c := range picked {
 		items = append(items, Item{
-			Game: g.name, Fact: c.Code, Kind: KindChoice, Prompt: g.prompt(c), Answer: g.answer(c), Options: g.options(rng, c),
+			Game: g.name, Fact: c.Code, Kind: KindChoice, Prompt: g.prompt(c), Answer: g.answer(c), Options: g.options(rng, c, d.Stage),
+			Stage: d.Stage, Clock: Clock{Limit: g.limits[d.Stage-1]},
 		})
 	}
 	return items
 }
 
 // options returns the answer for c and three wrong ones in random order:
-// from c's region, and from the others only when that has too few.
-func (g geography) options(rng *rand.Rand, c countries.Country) []string {
+// from c's region, and from the others only when that has too few. In the
+// last stage similar ones come first.
+func (g geography) options(rng *rand.Rand, c countries.Country, stage int) []string {
 	picked := []countries.Country{c}
-	pick := func(sameRegion bool) {
+	pick := func(eligible func(countries.Country) bool) {
 		for _, i := range rng.Perm(len(g.countries)) {
 			o := g.countries[i]
-			if len(picked) < OptionCount && (o.Region == c.Region) == sameRegion && !g.clashes(o, picked) {
+			if len(picked) < OptionCount && eligible(o) && !g.clashes(o, picked) {
 				picked = append(picked, o)
 			}
 		}
 	}
-	pick(true)
-	pick(false)
+	if stage == Stages && g.similar != nil {
+		similar := g.similar(c)
+		pick(func(o countries.Country) bool { return slices.Contains(similar, o.Code) })
+	}
+	pick(func(o countries.Country) bool { return o.Region == c.Region })
+	pick(func(countries.Country) bool { return true })
 	out := make([]string, len(picked))
 	for i, o := range picked {
 		out[i] = g.answer(o)
@@ -109,6 +119,8 @@ func NewFlags() Flags {
 		prompt:    func(countries.Country) string { return "Which country's flag is this?" },
 		answer:    func(c countries.Country) string { return c.Name },
 		ambiguous: func(a, b countries.Country) bool { return countries.FlagsLookAlike(a.Code, b.Code) },
+		limits:    flagLimits,
+		similar:   func(c countries.Country) []string { return countries.SimilarFlags(c.Code) },
 	}}
 }
 
@@ -132,6 +144,7 @@ func NewCapitals() Capitals {
 		prompt:    func(c countries.Country) string { return c.Name },
 		answer:    func(c countries.Country) string { return c.Capital },
 		ambiguous: func(a, b countries.Country) bool { return a.Capital == b.Capital },
+		limits:    capitalLimits,
 	}}
 }
 

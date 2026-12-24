@@ -180,6 +180,36 @@ func TestCheckSVGFindsUnsafeContent(t *testing.T) {
 	}
 }
 
+// Three wrong options are needed after leaving out flags that look the same.
+func TestEveryFlagHasEnoughSimilarOnes(t *testing.T) {
+	known := map[string]bool{}
+	for _, c := range All() {
+		known[c.Code] = true
+	}
+	for _, c := range All() {
+		seen := map[string]bool{c.Code: true}
+		usable := 0
+		for _, s := range SimilarFlags(c.Code) {
+			if !known[s] || seen[s] {
+				t.Errorf("%s: similar flag %q is unknown, itself or listed twice", c.Name, s)
+			}
+			seen[s] = true
+			if !FlagsLookAlike(c.Code, s) {
+				usable++
+			}
+		}
+		if usable < 5 {
+			t.Errorf("%s: only %d similar flags", c.Name, usable)
+		}
+	}
+	if len(similarFlags) != len(known) {
+		t.Errorf("%d lists for %d countries", len(similarFlags), len(known))
+	}
+	if ie := SimilarFlags("IE"); ie[0] != "CI" {
+		t.Errorf("most similar to Ireland: %v", ie)
+	}
+}
+
 func TestFlagsLookAlike(t *testing.T) {
 	if !FlagsLookAlike("TD", "RO") || !FlagsLookAlike("RO", "TD") || !FlagsLookAlike("MC", "ID") || FlagsLookAlike("FR", "IT") {
 		t.Fatal("look-alike flags")

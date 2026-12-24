@@ -407,17 +407,43 @@ end
 ### Earning minutes (practice games)
 
 - On a blocked card ("Earn 5 minutes", with the group's reward) and on the
-  Practice page. There are four games: multiplication (3×3 to 12×12), flags
-  (which country's flag is this?), capitals, and mixed, which asks at least
-  three questions of each. The dashboard offers multiplication so far; the
-  others are in the API. A round is 10 questions. Products are typed or tapped on a large keypad (the
-  input uses `inputMode="none"` and a 36 px font, so phones show the keypad
-  and do not zoom; a keyboard works directly). No timer. A wrong answer shows
-  the right one and the question comes back after two others; the round is
-  won when every question was answered correctly.
+  Practice page. There are four games: multiplication, flags (which
+  country's flag is this?), capitals, and mixed, which asks at least three
+  questions of each in every stage. The dashboard offers multiplication so
+  far, without the clock and the score; the rest is in the API.
+- A round is one whole game: three stages of ten questions, each harder. All
+  numbers are in `internal/game/rules.go`.
+
+  | | Stage 1 | Stage 2 | Stage 3 |
+  | --- | --- | --- | --- |
+  | Multiplication | 3 to 12 × 3 to 12, 8 s | 3 to 9 × 13 to 19, 12 s | 13 to 19 × 13 to 19, 25 s |
+  | Flags | tier 1, 6 s | tier 2, 6 s | tier 3, similar flags as options, 5 s |
+  | Capitals | tier 1, 8 s | tier 2, 7 s | tier 3, 6 s |
+
+  Eight of ten countries are of the stage's familiarity tier, the others of
+  the other two, so that what was learned in one stage is practised in all.
+- Points: a right first answer gives 50, and up to 50 more for speed. In
+  multiplication these stay full for 5 seconds, then fall evenly to 0 at the
+  time limit; for flags and capitals they fall from the start. A wrong
+  answer or a clock that runs out gives nothing: the right answer is shown,
+  and the question comes back after two others (fewer at the end of its
+  stage) until it is answered right, without a clock and without points.
+  The round is over when every question was answered correctly.
+- Stars: 40, 50, 60, 70 and 85% of the 3000 points give 1 to 5 stars. Each is
+  a fifth of the group's reward. Without a star nothing is earned and the
+  round does not count towards the day's rewarded rounds.
+- The server measures the time. The dashboard reports when a question is on
+  screen (`…/questions/{seq}/start`), so reading the last result or a slow
+  image costs nothing; only the first report counts, and without one the
+  clock runs from when the question was sent. An answer counts up to one
+  second after the limit, for the network.
+- Products are typed or tapped on a large keypad (the input uses
+  `inputMode="none"` and a 36 px font, so phones show the keypad and do not
+  zoom; a keyboard works directly).
 - Flags and capitals offer four options, in a new order each time. The
   wrong ones come from the same region (from others only if it is too
-  small), and never could be right as well: flags that look the same (Chad
+  small) and in the last stage of the flags game from the six flags that look
+  most like the right one. They never could be right as well: flags that look the same (Chad
   and Romania, Indonesia and Monaco, Luxembourg and the Netherlands) are not
   offered together, and the other seat of a country with two is in no list.
 - Countries (`internal/countries`) are the 193 UN members and the two
@@ -429,10 +455,10 @@ end
   pair, so 3×7 and 7×3 share a record) the server keeps attempts, wrong answers, the correct
   streak and the answer time (each answer capped at 60 s). Questions are
   drawn by weight without replacement: unseen facts 3, otherwise
-  `1 + 6 × wrong rate + min(average s / 2, 3)`, +2 when the last answer was
-  wrong, halved once mastered (three right in a row at ≤ 4 s on average).
-  Unseen countries weigh 3, 0.5 or 0.2 by tier, so first rounds are mostly
-  well-known ones and the others come in as those are learned. A mixed round
+  `1 + 6 × wrong rate + min(4 × average / time limit, 3)`, +2 when the last
+  answer was wrong, halved once mastered (three right in a row, in half the
+  time limit or less on average). The limit is that of the stage the fact
+  belongs to. A mixed round
   reads and writes the records of each question's own game and has none
   itself.
   The page shows a 10×10 mastery grid (new, learning, good, mastered); while
@@ -447,14 +473,15 @@ end
   is still active at that `seq`, so a replay, a second tab or a client
   "win" changes nothing (409). One active round per person (a unique index;
   starting the same game again resumes it, starting another abandons it), so
-  rounds cannot run in parallel for a double reward. Rounds expire 15 minutes after the start. The round ID is a
+  rounds cannot run in parallel for a double reward. Rounds expire 20 minutes after the start. The round ID is a
   random 128-bit token. A practice round, or one for another group, gives
   way to a round that can earn minutes: starting one ends the old round
   (abandoned) and the page does not offer to resume it. A rewarded round for
   the same group is always resumed, never replaced.
-- Reward: a won round that started while the group was enforced and
-  blocked (and below the group's rewarded rounds per quota day) lifts the block for all the person's devices for the group's reward
-  minutes (default 5) of wall-clock time: a `grants` row, an exception to
+- Reward: a finished round that started while the group was enforced and
+  blocked (and below the group's rewarded rounds per quota day) lifts the
+  block for all the person's devices for the stars' part of the group's
+  reward minutes (default 5) of wall-clock time: a `grants` row, an exception to
   the block, not a higher limit (usage can already be far beyond it).
   Eligibility is checked again at the win, and the daily cap inside the
   answer's transaction. A break never passes the block's end (the reset).
@@ -475,8 +502,9 @@ end
   until it is back (fail open).
 - Games sit behind `game.Game` (facts, weighted question choice); the round
   rules (`game.Round`) are shared. A question carries its own game, kind
-  (`number` or `choice`), answer text and options. Rounds stored before
-  there were several games are read as multiplication and can be finished.
+  (`number` or `choice`), answer text, options, stage and clock. A stored
+  round is marked with the version of the rules; one from other rules is
+  abandoned when it is next used.
 - Anyone signed in to the dashboard may play (not only admins).
 
 ### Known bypasses
@@ -494,9 +522,10 @@ end
   reach the router's forward path for these destinations.
 - Blocking an address also blocks anything else the device reaches there
   (by design only addresses exclusive to the group are used).
-- A script can answer the questions instantly; rounds are not
-  timed, so earning minutes that way cannot be told apart. The daily cap
-  bounds it.
+- A script can answer the questions instantly, and a changed dashboard can
+  report a question as shown later than it was. The daily cap bounds both.
+- Tapping at random reaches one star in under 1% of the flag and capital
+  rounds at one tap a second, and in 5% when a script taps at once.
 
 ## Devices and people
 
