@@ -1,11 +1,14 @@
 // Package game holds the practice games that earn minutes during a block:
-// a small Game interface, the round rules shared by every game, and the one
-// game built so far, multiplication. Everything here is pure; the service
-// stores rounds and statistics and decides rewards.
+// a small Game interface, the round rules shared by every game, and the games
+// themselves: multiplication, flags, capitals and a mix of the three.
+// Everything here is pure; the service stores rounds and statistics and
+// decides rewards.
 package game
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -16,12 +19,70 @@ import (
 // RoundSize is the number of questions in a round.
 const RoundSize = 10
 
-// Item is one question of a round. Fact identifies what is practised (for
-// multiplication the unordered pair, so 3×7 and 7×3 share statistics).
+// Kind is how a question is answered.
+type Kind string
+
+const (
+	// KindNumber questions are answered by typing a whole number.
+	KindNumber Kind = "number"
+	// KindChoice questions are answered by picking one of the options.
+	KindChoice Kind = "choice"
+)
+
+// OptionCount is the number of options of a choice question.
+const OptionCount = 4
+
+// Item is one question of a round.
 type Item struct {
+	// Game is the game the question comes from, whose statistics it counts
+	// for. In a mixed round it is not the round's game.
+	Game string `json:"game"`
+	// Fact identifies what is practised (for multiplication the unordered
+	// pair, so 3×7 and 7×3 share statistics).
 	Fact   string `json:"fact"`
+	Kind   Kind   `json:"kind"`
 	Prompt string `json:"prompt"`
-	Answer int    `json:"answer"`
+	Answer string `json:"answer"`
+	// Options are the texts to pick from, Answer among them, in the order
+	// they are shown. Only for KindChoice.
+	Options []string `json:"options,omitempty"`
+}
+
+// UnmarshalJSON also reads the questions of rounds stored when
+// multiplication was the only game: without a game and a kind, and with a
+// number as the answer.
+func (it *Item) UnmarshalJSON(b []byte) error {
+	*it = Item{} // a reused slice element still holds its old question
+	type plain Item
+	in := struct {
+		*plain
+		Answer json.RawMessage `json:"answer"`
+	}{plain: (*plain)(it)}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	if it.Kind != "" {
+		return json.Unmarshal(in.Answer, &it.Answer)
+	}
+	var n int
+	if err := json.Unmarshal(in.Answer, &n); err != nil {
+		return fmt.Errorf("answer of a question without a kind: %w", err)
+	}
+	it.Game, it.Kind, it.Answer = multiplicationName, KindNumber, strconv.Itoa(n)
+	return nil
+}
+
+// check reports whether text answers the question; the error says why it
+// is not an answer at all.
+func (it Item) check(text string) (bool, error) {
+	if it.Kind == KindChoice {
+		if !slices.Contains(it.Options, text) {
+			return false, ErrNotAnOption
+		}
+		return text == it.Answer, nil
+	}
+	n, err := ParseAnswer(text)
+	return err == nil && strconv.Itoa(n) == it.Answer, err
 }
 
 // Stat is a person's record for one fact.
@@ -63,15 +124,46 @@ func (s Stat) Record(correct bool, took time.Duration, at time.Time) Stat {
 	return s
 }
 
+// Stats are a person's records by game and fact.
+type Stats map[string]map[string]Stat
+
+// Fact is one thing a game practises.
+type Fact struct {
+	// Key identifies the fact within its game.
+	Key string
+	// Label and Answer are the fact in words: "France" and "Paris".
+	Label  string
+	Answer string
+	// Region is the part of the world, "" when the game has none.
+	Region string
+}
+
 // Game is a practice game. Implementations must be safe for concurrent use.
 type Game interface {
 	// Name identifies the game in URLs and storage.
 	Name() string
-	// Facts lists every fact the game can ask, in display order.
-	Facts() []string
+	// Facts lists every fact the game keeps statistics for, in display
+	// order. A game made of other games has none of its own.
+	Facts() []Fact
+	// Sources names the games its questions come from: itself, or the
+	// games it is made of.
+	Sources() []string
 	// NewItems picks a round's questions, favouring facts the statistics
-	// show as weak.
-	NewItems(rng *rand.Rand, stats map[string]Stat, n int) []Item
+	// of the sources show as weak.
+	NewItems(rng *rand.Rand, stats Stats, n int) []Item
+}
+
+// Pictured is a Game whose questions show a picture.
+type Pictured interface {
+	Game
+	// Picture is the SVG image shown with the question about a fact.
+	Picture(fact string) ([]byte, error)
+}
+
+// All returns the games in display order.
+func All() []Game {
+	m, f, c := NewMultiplication(), NewFlags(), NewCapitals()
+	return []Game{m, f, c, NewMixed(m, f, c)}
 }
 
 // Level is how well a fact is known.
@@ -106,9 +198,13 @@ var ErrStale = errors.New("this question was already answered")
 // ErrFinished is returned for an answer to a finished round.
 var ErrFinished = errors.New("the round is over")
 
-// ErrBadAnswer is returned for an answer that is not a whole number; it is
-// not counted.
+// ErrBadAnswer is returned for a typed answer that is not a whole number;
+// it is not counted.
 var ErrBadAnswer = errors.New("type a whole number")
+
+// ErrNotAnOption is returned for an answer to a choice question that is not
+// one of its options; it is not counted.
+var ErrNotAnOption = errors.New("pick one of the options")
 
 // Round is the server-side state of a round. The browser only ever sees the
 // current prompt and the outcome of its answers.
@@ -179,9 +275,10 @@ func ParseAnswer(s string) (int, error) {
 }
 
 // Answer checks the answer to question seq. A wrong answer moves the
-// question back by requeueGap so it comes back later in the round; the
-// round is won when every question has been answered correctly.
-func (r *Round) Answer(seq, answer int) (Outcome, error) {
+// question back by requeueGap so it comes back later in the round, with its
+// options in a new order; the round is won when every question has been
+// answered correctly.
+func (r *Round) Answer(rng *rand.Rand, seq int, text string) (Outcome, error) {
 	if r.Done() {
 		return Outcome{}, ErrFinished
 	}
@@ -190,24 +287,34 @@ func (r *Round) Answer(seq, answer int) (Outcome, error) {
 	}
 	idx := r.Queue[0]
 	it := r.Items[idx]
-	out := Outcome{Item: it, Correct: answer == it.Answer}
+	correct, err := it.check(text)
+	if err != nil {
+		return Outcome{}, err
+	}
 	r.Seq++
 	r.Answered++
-	rest := r.Queue[1:]
-	if out.Correct {
-		r.Queue = rest
+	if correct {
+		r.Queue = r.Queue[1:]
 		r.Missed = slices.DeleteFunc(r.Missed, func(i int) bool { return i == idx })
-		out.Won = r.Done()
-		return out, nil
+		return Outcome{Item: it, Correct: true, Won: r.Done()}, nil
 	}
 	r.Wrong++
 	if !slices.Contains(r.Missed, idx) {
 		r.Missed = append(r.Missed, idx)
 	}
-	at := min(requeueGap, len(rest))
-	q := make([]int, 0, len(r.Queue))
-	q = append(q, rest[:at]...)
-	q = append(q, idx)
-	r.Queue = append(q, rest[at:]...)
-	return out, nil
+	r.requeue(rng)
+	return Outcome{Item: it}, nil
+}
+
+// requeue moves the current question back by requeueGap.
+func (r *Round) requeue(rng *rand.Rand) {
+	idx, rest := r.Queue[0], r.Queue[1:]
+	r.Queue = slices.Insert(slices.Clone(rest), min(requeueGap, len(rest)), idx)
+	options := slices.Clone(r.Items[idx].Options)
+	shuffle(rng, options)
+	r.Items[idx].Options = options
+}
+
+func shuffle[T any](rng *rand.Rand, s []T) {
+	rng.Shuffle(len(s), func(i, j int) { s[i], s[j] = s[j], s[i] })
 }
