@@ -6,16 +6,25 @@ import { remaining, type Clock } from "./game/clock";
 /** The question has landed and can be read by now. */
 const landedMs = 200;
 
+interface Options {
+  visible: boolean;
+  /** An answer is on its way: it is too late to report the question. */
+  isAnswering: () => boolean;
+  onTimeout: () => void;
+  onLost: (message: string) => void;
+}
+
 /**
  * The clock of the current question. It starts once the question is shown
  * (`visible`) on a page that is in view, tells the server so, and then
  * follows the time the server says is left. Null while no clock runs. The
  * server refuses the start when the game is over there: then onLost is called.
  */
-export function useQuestionClock(round: Round, visible: boolean, onTimeout: () => void, onLost: (message: string) => void): Clock | null {
+export function useQuestionClock(round: Round, { visible, isAnswering, onTimeout, onLost }: Options): Clock | null {
   const [clock, setClock] = useState<Clock | null>(null);
   const { id, seq, limit_ms: limitMs, full_speed_ms: fullSpeedMs, remaining_ms: leftMs } = round;
 
+  const answering = useEffectEvent(isAnswering);
   const lost = useEffectEvent(onLost);
 
   useEffect(() => {
@@ -30,12 +39,13 @@ export function useQuestionClock(round: Round, visible: boolean, onTimeout: () =
       document.removeEventListener("visibilitychange", start);
       landing = setTimeout(() => {
         run(leftMs ?? limitMs);
+        if (answering()) return;
         practiceApi.startClock(id, seq).then(
           (r) => {
             if (current && r.seq === seq && r.remaining_ms !== null) run(r.remaining_ms);
           },
           (err: unknown) => {
-            if (current && err instanceof ApiError && err.status === 409) lost(err.message);
+            if (current && !answering() && err instanceof ApiError && err.status === 409) lost(err.message);
             // Without the report the server counts from when it sent the
             // question. The clock here goes on; the answer shows a real problem.
           },
