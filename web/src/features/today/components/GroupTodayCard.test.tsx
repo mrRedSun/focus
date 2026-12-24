@@ -86,7 +86,7 @@ describe("GroupTodayCard enforcement", () => {
   it("offers to earn minutes while blocked, and no way to unblock", () => {
     mockApi({});
     renderCard(group(blocking));
-    expect(screen.getByRole("link", { name: "Earn 3 minutes" })).toHaveAttribute("href", "/practice?group=1");
+    expect(screen.getByRole("link", { name: "Earn up to 3 minutes" })).toHaveAttribute("href", "/practice?group=1");
     expect(screen.queryByRole("button", { name: /unblock/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /unblock/i })).not.toBeInTheDocument();
   });
@@ -103,7 +103,7 @@ describe("GroupTodayCard enforcement", () => {
       expect(screen.getByText(/blocked again at/)).toBeInTheDocument();
       expect(screen.getByText(/2 min in earned breaks/)).toBeInTheDocument();
       // A break can be extended by another round.
-      expect(screen.getByRole("link", { name: "Earn 3 minutes" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Earn up to 3 minutes" })).toBeInTheDocument();
       act(() => {
         vi.advanceTimersByTime(161_000);
       });

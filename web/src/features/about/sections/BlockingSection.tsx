@@ -6,7 +6,7 @@ import { PageLink, Row, Section } from "../components/Section";
 import { describeBlockEnd, describeLimit, describeReward, describeSeconds } from "../describe";
 import { BlockDiagram } from "../diagrams/BlockDiagram";
 import { LifetimeDiagram } from "../diagrams/LifetimeDiagram";
-import { blockLifetimePolls, blockLifetimeSec, maxBlockedAddresses, roundLimitMin, roundQuestions } from "../rules";
+import { blockLifetimePolls, blockLifetimeSec, gameLimitMin, gameRounds, maxBlockedAddresses, questionPoints, roundQuestions, starPercents } from "../rules";
 
 function blockingOf(g: Group): string {
   return g.mode === "enforce"
@@ -86,21 +86,28 @@ export function BlockingSection() {
         text={
           <>
             <p>
-              During a block you can earn a break on the <PageLink to="/practice">Practice</PageLink> page. A round has{" "}
-              {roundQuestions} multiplication questions and a limit of {roundLimitMin} minutes. A wrong answer comes back later. You win when all
-              questions are answered correctly.
+              During a block you can earn a break on the <PageLink to="/practice">Practice</PageLink> page. There are four
+              games: Multiplication, Flags (whose flag is this?), Capitals, and Mixed with all three. A game has {gameRounds}{" "}
+              rounds of {roundQuestions} questions, each round harder, and must be finished within {gameLimitMin} minutes.
             </p>
             <p>
-              A won round opens the group for all your devices for a few minutes. The break never goes past the end of the
-              block. Minutes you use in a break are still counted.
+              Every question has a clock. A right first answer gives {questionPoints.right} points and up to {questionPoints.speed} more
+              for speed. A wrong answer, or a clock that runs out, gives none: the question comes back later, without a clock,
+              until you know the answer.
             </p>
             <p>
-              A round earns a break only if you start it in Enforce mode while the quota is used. In Shadow mode, or after the daily
-              number of rewarded rounds, it is only practice.
+              The score gives stars: {starPercents.join(", ").replace(/, (\d+)$/, " and $1")}% of all points are one to {starPercents.length} stars.
+              Each star opens the group for one part in {starPercents.length} of its minutes, on all your devices. Without a star nothing is
+              earned, and the game does not count as a rewarded one. The break never goes past the end of the block. Minutes
+              you use in a break are still counted.
+            </p>
+            <p>
+              A game earns a break only if you start it in Enforce mode while the quota is used. In Shadow mode, or after the
+              daily number of rewarded games, it is only practice.
             </p>
           </>
         }
-        visual={<LiveGroups title="What a won round earns" describe={describeReward} />}
+        visual={<LiveGroups title="What a game earns" describe={describeReward} />}
       />
     </Section>
   );

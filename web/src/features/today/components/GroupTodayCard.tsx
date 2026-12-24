@@ -38,7 +38,7 @@ export function GroupTodayCard({ group, dayStart, dayEnd, timeZone }: Props) {
             actions={
               canEarn && (
                 <Button asChild size="sm">
-                  <Link to={`/practice?group=${String(group.group_id)}`}>Earn {group.reward.minutes} minutes</Link>
+                  <Link to={`/practice?group=${String(group.group_id)}`}>Earn up to {group.reward.minutes} minutes</Link>
                 </Button>
               )
             }

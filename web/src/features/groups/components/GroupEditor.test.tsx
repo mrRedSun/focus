@@ -68,7 +68,7 @@ describe("GroupEditor", () => {
   it("checks the reward settings", async () => {
     const calls = mockApi({});
     renderWithProviders(<GroupEditor group={reddit} onSaved={vi.fn()} />);
-    const minutes = screen.getByLabelText("Minutes per won round");
+    const minutes = screen.getByLabelText("Most minutes per game");
     await userEvent.clear(minutes);
     await userEvent.type(minutes, "45");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));

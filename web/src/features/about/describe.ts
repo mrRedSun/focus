@@ -16,8 +16,8 @@ export function describeBlockEnd({ quota: q }: Group): string {
 }
 
 export function describeReward({ reward: r }: Group): string {
-  const rounds = r.rounds === 0 ? "no daily limit" : `at most ${r.rounds} rewarded ${r.rounds === 1 ? "round" : "rounds"} a day`;
-  return `${formatMinutes(r.minutes)} per won round, ${rounds}`;
+  const rounds = r.rounds === 0 ? "no daily limit" : `at most ${r.rounds} rewarded ${r.rounds === 1 ? "game" : "games"} a day`;
+  return `Up to ${formatMinutes(r.minutes)} per game, ${rounds}`;
 }
 
 export function describeAudio({ detection: d }: Group): string {

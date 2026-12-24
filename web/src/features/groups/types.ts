@@ -30,7 +30,7 @@ export interface Group {
   detection: Detection;
   quota: Quota;
   mode: EnforcementMode;
-  /** What a won practice round earns during a block; rounds 0 = no daily limit. */
+  /** The most a practice game earns during a block, and how many games a day; rounds 0 = no daily limit. */
   reward: Reward;
 }
 
