@@ -22,6 +22,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Practice rounds of flags, capitals and mixed questions in the API: four
+  options per question, statistics per country, and the same break as for
+  multiplication. `GET /api/games` lists the games with the progress in each.
+  The dashboard still offers multiplication only. The `expected` answer in
+  the API is now a string. The flags come from flag-icons 7.9.0 (MIT).
 - An About page in the dashboard explains how focus works: the path from a
   device to a counted minute, which server is which website, what counts as a
   minute, who is who, blocking, and what to check when something is not
