@@ -131,7 +131,8 @@ export class Scene {
   /** Paper from both lower corners; amount from 0 to 1. */
   celebrate(amount: number): void {
     if (this.still) return;
-    const n = Math.round(150 * amount);
+    // As dense on a phone as on a wide screen; more would flicker.
+    const n = Math.round(150 * amount * Math.min(1, this.width / 1100));
     const reach = this.height * 0.95;
     this.add(confetti({ x: 0, y: this.height }, 1, reach, n, this.mood.outside.sparks, Math.random));
     this.add(confetti({ x: this.width, y: this.height }, -1, reach, n, this.mood.outside.sparks, Math.random));

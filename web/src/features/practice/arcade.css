@@ -802,6 +802,7 @@
   font-size: clamp(4rem, min(17vw, 17svh), 11rem);
 }
 
+/* Once: the minutes change with every star and would flash if each slammed in. */
 .ar-earned {
   animation: ar-slam 0.4s backwards cubic-bezier(0.2, 1.6, 0.4, 1);
 }

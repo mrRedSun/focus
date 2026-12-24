@@ -116,7 +116,6 @@ export class Director {
     this.sound.count(count);
     if (!el) return;
     this.scene?.sparks(this.center(el), 26, 640);
-    this.kick(8);
   }
 
   /** Breaking out: more paper for more stars. */
