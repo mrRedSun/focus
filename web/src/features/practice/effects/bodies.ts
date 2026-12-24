@@ -227,7 +227,7 @@ export function confetti(from: { x: number; y: number }, direction: 1 | -1, reac
       flat: 0.55,
       angle: random() * Math.PI,
       spin: (random() - 0.5) * 7,
-      flip: 5 + random() * 9,
+      flip: 3 + random() * 5,
       color: colors[Math.floor(random() * colors.length)] ?? "#fff",
       age: 0,
       life: 2.4 + random() * 1.4,

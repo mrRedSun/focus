@@ -34,8 +34,9 @@ export function ResultScreen({ session, steps, timeZone, reduced, starting, erro
   const hero = useRef<HTMLDivElement>(null);
   const stars = useRef<HTMLDivElement>(null);
 
-  // The score counts up at a steady pace, and each star lands as the count passes it.
-  const reveal = useReveal(700 + result.stars * 420, wallFallsMs, reduced);
+  // The score counts up at a steady pace, and each star lands as the count
+  // passes it: slow enough that they never come faster than three a second.
+  const reveal = useReveal(900 + result.stars * 560, wallFallsMs, reduced);
   const score = Math.round(result.score * reveal);
   const lit = reveal === 1 ? result.stars : Math.min(result.stars, starProgress(score, result.max_score, steps).earned);
   const earned = answer.grant ? Math.min(result.earned_seconds, steps[lit - 1]?.seconds ?? 0) : 0;
@@ -77,7 +78,7 @@ export function ResultScreen({ session, steps, timeZone, reduced, starting, erro
       </div>
       <div ref={hero} className="ar-hero" aria-hidden>
         {answer.grant ? (
-          <span key={earned} className="ar-earned">
+          <span className="ar-earned">
             <BlockText>{earned === 0 ? "0 min" : `+${breakLength(earned)}`}</BlockText>
           </span>
         ) : (
