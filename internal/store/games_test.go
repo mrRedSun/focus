@@ -134,7 +134,7 @@ func TestRoundsGrantsAndFacts(t *testing.T) {
 	next := got
 	next.Seq, next.State, next.Status, next.FinishedAt = 2, []byte(`{"seq":2}`), domain.RoundWon, t0.Add(time.Minute)
 	grant := &domain.Grant{Person: p.ID, Group: groups[0].ID, RoundID: "a1", CreatedAt: t0, Start: t0, Until: t0.Add(3 * time.Minute)}
-	fact := domain.FactStat{Fact: "3x7", Attempts: 1, Streak: 1, TotalMS: 2000, LastAt: t0}
+	fact := domain.FactStat{Game: "multiplication", Fact: "3x7", Attempts: 1, Streak: 1, TotalMS: 2000, LastAt: t0}
 	granted, err := s.SaveAnswer(ctx, AnswerCommit{Round: next, PrevSeq: 1, Fact: fact, Grant: grant, MaxGrants: 1, GrantsSince: t0.Add(-time.Hour)})
 	if err != nil || !granted {
 		t.Fatalf("granted %v err %v", granted, err)
@@ -173,5 +173,37 @@ func TestRoundsGrantsAndFacts(t *testing.T) {
 	}
 	if _, err := s.GetRound(ctx, "missing"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing: %v", err)
+	}
+}
+
+func TestReplaceStateOnlyWritesOverTheStateItRead(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	p, _ := s.CreatePerson(ctx, "Sam", t0)
+	if err := s.CreateRound(ctx, round("a1", p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	replace := func(id, old, state string) bool {
+		t.Helper()
+		ok, err := s.ReplaceState(ctx, id, []byte(old), []byte(state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !replace("a1", `{"seq":1}`, `{"seq":1,"started":1}`) {
+		t.Fatal("not written")
+	}
+	if replace("a1", `{"seq":1}`, `{"seq":1,"started":2}`) || replace("a2", `{"seq":1}`, `{}`) {
+		t.Fatal("written over another state or round")
+	}
+	if r, _ := s.GetRound(ctx, "a1"); string(r.State) != `{"seq":1,"started":1}` || r.Seq != 1 {
+		t.Fatalf("round = %+v", r)
+	}
+	if _, err := s.FinishRound(ctx, "a1", domain.RoundAbandoned, t0); err != nil {
+		t.Fatal(err)
+	}
+	if replace("a1", `{"seq":1,"started":1}`, `{}`) {
+		t.Fatal("a finished round was changed")
 	}
 }

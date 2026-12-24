@@ -70,6 +70,18 @@ func (s *Store) FinishRound(ctx context.Context, id string, status domain.RoundS
 	return n == 1, err
 }
 
+// ReplaceState writes a round's state if the round is still active and its
+// state is still old. It reports whether it was written.
+func (s *Store) ReplaceState(ctx context.Context, id string, old, state []byte) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE game_rounds SET state = ? WHERE id = ? AND state = ? AND status = 'active'`,
+		string(state), id, string(old))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // AnswerCommit is what one answer writes.
 type AnswerCommit struct {
 	// Round is the round after the answer; PrevSeq is the question it
@@ -105,7 +117,7 @@ func (s *Store) SaveAnswer(ctx context.Context, c AnswerCommit) (granted bool, e
 			INSERT INTO game_facts (person_id, game, fact, attempts, wrong, streak, total_ms, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (person_id, game, fact) DO UPDATE SET attempts = excluded.attempts, wrong = excluded.wrong,
 				streak = excluded.streak, total_ms = excluded.total_ms, last_at = excluded.last_at`,
-			r.Person, r.Game, f.Fact, f.Attempts, f.Wrong, f.Streak, f.TotalMS, f.LastAt.Unix()); err != nil {
+			r.Person, f.Game, f.Fact, f.Attempts, f.Wrong, f.Streak, f.TotalMS, f.LastAt.Unix()); err != nil {
 			return err
 		}
 		if c.Grant == nil {
@@ -143,7 +155,7 @@ func (s *Store) FactStats(ctx context.Context, person domain.PersonID, game stri
 	defer rows.Close()
 	var out []domain.FactStat
 	for rows.Next() {
-		var f domain.FactStat
+		f := domain.FactStat{Game: game}
 		var last int64
 		if err := rows.Scan(&f.Fact, &f.Attempts, &f.Wrong, &f.Streak, &f.TotalMS, &last); err != nil {
 			return nil, err

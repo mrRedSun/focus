@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strconv"
 	"testing"
 	"time"
 
@@ -73,7 +72,7 @@ func TestEarnReplacesAPracticeRound(t *testing.T) {
 		t.Fatalf("old round status = %s", r.Status)
 	}
 	seq, ans := f.current(t, practice.ID)
-	if _, err := f.g.Answer(ctx, practice.ID, seq, strconv.Itoa(ans)); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.g.Answer(ctx, practice.ID, Answer{Seq: seq, Text: ans}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("answer to the replaced round: %v", err)
 	}
 	// A rewarded round is resumed, never replaced, also from plain practice.

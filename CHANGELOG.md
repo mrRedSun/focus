@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A practice round is now three stages of ten questions of rising
+  difficulty, with a time limit for each question. Right and fast first
+  answers give points; 40 to 85% of them give one to five stars, each a fifth
+  of the group's reward. Below that nothing is earned, and the round does not
+  count towards the day's rewarded rounds. The API has the clock, the points
+  and the result; the dashboard does not show them yet. A round that is open
+  during the upgrade is abandoned.
 - A won round now gives new groups 5 minutes instead of 3 (the seeded groups
   and the Groups form too). Existing groups keep their value; change it on
   the Groups page.
@@ -22,6 +29,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Practice rounds of flags, capitals and mixed questions in the API: four
+  options per question, statistics per country, and the same break as for
+  multiplication. `GET /api/games` lists the games with the progress in each.
+  The dashboard still offers multiplication only. The `expected` answer in
+  the API is now a string. The flags come from flag-icons 7.9.0 (MIT).
 - An About page in the dashboard explains how focus works: the path from a
   device to a counted minute, which server is which website, what counts as a
   minute, who is who, blocking, and what to check when something is not

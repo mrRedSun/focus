@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +75,7 @@ func newHandlerWith(t *testing.T, admins []string) (http.Handler, *store.Store) 
 		Groups:    service.NewGroups(s, now),
 		Dashboard: service.NewDashboard(s, led, time.UTC, now).WithEnforcement(runner),
 		Status:    service.NewStatus(s, service.StatusSettings{PollInterval: time.Minute, SharedFallback: true, BlockMinSightings: 3}, now).WithEnforcement(runner),
-		Games: service.NewGames(s, led, runner, []game.Game{game.NewMultiplication()}, time.UTC,
+		Games: service.NewGames(s, led, runner, game.All(), time.UTC,
 			slog.New(slog.NewTextHandler(io.Discard, nil)), now, 7),
 	}
 	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>ui</html>") })
@@ -582,7 +584,7 @@ func TestGameEndpoints(t *testing.T) {
 	viewer := map[string]string{"Remote-User": "sam"} // not an admin: may still play
 	w, st := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games/multiplication?person=%d&group=1", p.ID), headers: viewer})
 	el := st["eligibility"].(map[string]any)
-	if w.Code != 200 || el["rewardable"] != false || el["reason"] != "shadow" || len(st["mastery"].([]any)) != 55 || st["active"] != nil {
+	if w.Code != 200 || el["rewardable"] != false || el["reason"] != "shadow" || len(st["mastery"].([]any)) != 132 || st["active"] != nil {
 		t.Fatalf("status = %d %v", w.Code, st)
 	}
 	w, round := do(t, h, req{method: "POST", path: "/api/games/multiplication/rounds", body: fmt.Sprintf(`{"person_id":%d,"group_id":1}`, p.ID), headers: viewer})
@@ -604,7 +606,7 @@ func TestGameEndpoints(t *testing.T) {
 		t.Fatalf("a client-claimed win = %d", w.Code)
 	}
 	w, res := do(t, h, req{method: "POST", path: path, body: `{"seq":1,"answer":"0"}`, headers: viewer})
-	if w.Code != 200 || res["correct"] != false || res["expected"].(float64) < 9 || res["won"] != false ||
+	if w.Code != 200 || res["correct"] != false || len(res["expected"].(string)) == 0 || res["won"] != false ||
 		res["round"].(map[string]any)["retry"] != 1.0 {
 		t.Fatalf("wrong answer = %d %v", w.Code, res)
 	}
@@ -622,4 +624,173 @@ func TestGameEndpoints(t *testing.T) {
 	if w.Code != 200 || g["earned_min"] != 0.0 || g["reward"].(map[string]any)["minutes"] != 5.0 {
 		t.Fatalf("today = %d %v", w.Code, g)
 	}
+}
+
+func TestGamesOverview(t *testing.T) {
+	h, s := newHandler(t)
+	p, _ := s.CreatePerson(context.Background(), "Sam", t0)
+	w, ov := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games?person=%d&group=1", p.ID)})
+	if w.Code != 200 || ov["active"] != nil || ov["eligibility"].(map[string]any)["reason"] != "shadow" {
+		t.Fatalf("overview = %d %v", w.Code, ov)
+	}
+	games := ov["games"].([]any)
+	want := map[string]any{"name": "flags", "total": 195.0, "new": 195.0, "learning": 0.0, "good": 0.0, "mastered": 0.0}
+	if len(games) != 4 || !maps.Equal(games[1].(map[string]any), want) {
+		t.Fatalf("games = %v", games)
+	}
+	if w, _ := do(t, h, req{method: "GET", path: "/api/games"}); w.Code != 400 {
+		t.Fatalf("without a person = %d", w.Code)
+	}
+}
+
+func TestFlagRound(t *testing.T) {
+	h, s := newHandler(t)
+	p, _ := s.CreatePerson(context.Background(), "Sam", t0)
+	start := func(name string) map[string]any {
+		t.Helper()
+		w, round := do(t, h, req{method: "POST", path: "/api/games/" + name + "/rounds", body: fmt.Sprintf(`{"person_id":%d}`, p.ID)})
+		if w.Code != 200 {
+			t.Fatalf("start %s = %d %s", name, w.Code, w.Body)
+		}
+		return round
+	}
+	round := start("flags")
+	base := "/api/games/rounds/" + round["id"].(string)
+	options := round["options"].([]any)
+	if round["question_game"] != "flags" || round["kind"] != "choice" || len(options) != 4 || round["image"] != base+"/questions/1/image" {
+		t.Fatalf("round = %v", round)
+	}
+
+	w, _ := do(t, h, req{method: "GET", path: round["image"].(string)})
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg") {
+		t.Fatalf("image = %d %v", w.Code, w.Header())
+	}
+	if csp := w.Header().Values("Content-Security-Policy"); len(csp) != 1 || !strings.Contains(csp[0], "default-src 'none'") || !strings.Contains(csp[0], "sandbox") {
+		t.Fatalf("policy = %q", csp)
+	}
+	for _, o := range options {
+		if all := fmt.Sprint(w.Header()) + w.Body.String(); strings.Contains(all, o.(string)) {
+			t.Fatalf("the image response names %s", o)
+		}
+	}
+	for _, path := range []string{"/questions/2/image", "/questions/0/image", "/questions/x/image", "/questions/99999999999999999999/image"} {
+		if w, _ := do(t, h, req{method: "GET", path: base + path}); w.Code != 404 {
+			t.Fatalf("%s = %d", path, w.Code)
+		}
+	}
+	if w, _ := do(t, h, req{method: "GET", path: "/api/games/rounds/nope/questions/1/image"}); w.Code != 404 {
+		t.Fatalf("bad id = %d", w.Code)
+	}
+
+	w, res := do(t, h, req{method: "POST", path: base + "/answers", body: `{"seq":1,"answer":"Atlantis"}`})
+	if w.Code != 400 || res["error"].(map[string]any)["fields"].(map[string]any)["answer"] == nil {
+		t.Fatalf("no option = %d %v", w.Code, res)
+	}
+	w, res = do(t, h, req{method: "POST", path: base + "/answers", body: fmt.Sprintf(`{"seq":1,"answer":%q}`, options[0])})
+	if w.Code != 200 || !slices.Contains(options, res["expected"]) || res["round"].(map[string]any)["seq"] != 2.0 {
+		t.Fatalf("answer = %d %v", w.Code, res)
+	}
+	if w, _ := do(t, h, req{method: "GET", path: round["image"].(string)}); w.Code != 404 {
+		t.Fatalf("image of an answered question = %d", w.Code)
+	}
+
+	// Another game ends this round and has no images.
+	other := start("multiplication")
+	if other["kind"] != "number" || other["image"] != nil || len(other["options"].([]any)) != 0 {
+		t.Fatalf("multiplication round = %v", other)
+	}
+	if w, _ := do(t, h, req{method: "GET", path: base + "/questions/2/image"}); w.Code != 404 {
+		t.Fatalf("image of an abandoned round = %d", w.Code)
+	}
+}
+
+func TestMasteryNamesTheFacts(t *testing.T) {
+	h, s := newHandler(t)
+	p, _ := s.CreatePerson(context.Background(), "Sam", t0)
+	for name, want := range map[string]map[string]any{
+		"multiplication": {"fact": "3x3", "label": "3 × 3", "answer": "9", "region": ""},
+		"flags":          {"fact": "AF", "label": "Afghanistan", "answer": "Afghanistan", "region": "Asia"},
+		"capitals":       {"fact": "AF", "label": "Afghanistan", "answer": "Kabul", "region": "Asia"},
+	} {
+		_, st := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games/%s?person=%d", name, p.ID)})
+		cell := st["mastery"].([]any)[0].(map[string]any)
+		for k, v := range want {
+			if cell[k] != v {
+				t.Errorf("%s: %s = %v, want %v", name, k, cell[k], v)
+			}
+		}
+	}
+	if _, st := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games/mixed?person=%d", p.ID)}); st["mastery"] == nil || len(st["mastery"].([]any)) != 0 {
+		t.Errorf("mixed mastery = %v, want an empty list", st["mastery"])
+	}
+}
+
+func TestClockAndScore(t *testing.T) {
+	h, s := newHandler(t)
+	p, _ := s.CreatePerson(context.Background(), "Sam", t0)
+	body := fmt.Sprintf(`{"person_id":%d,"group_id":1}`, p.ID)
+	has := func(got map[string]any, want map[string]any) {
+		t.Helper()
+		for k, v := range want {
+			if g, ok := got[k]; !ok || g != v {
+				t.Fatalf("%s = %v, want %v in %v", k, g, v, got)
+			}
+		}
+	}
+	_, round := do(t, h, req{method: "POST", path: "/api/games/multiplication/rounds", body: body})
+	has(round, map[string]any{
+		"stage": 1.0, "stages": 3.0, "stage_total": 10.0, "stage_correct": 0.0, "total": 30.0,
+		"limit_ms": 8000.0, "full_speed_ms": 5000.0, "remaining_ms": nil, "score": 0.0, "max_score": 3000.0,
+	})
+	base := "/api/games/rounds/" + round["id"].(string)
+	for range 2 {
+		w, started := do(t, h, req{method: "POST", path: base + "/questions/1/start"})
+		if w.Code != 200 {
+			t.Fatalf("start = %d %s", w.Code, w.Body)
+		}
+		has(started, map[string]any{"id": round["id"], "remaining_ms": 8000.0})
+	}
+	if w, _ := do(t, h, req{method: "POST", path: base + "/questions/2/start"}); w.Code != 409 {
+		t.Fatalf("start of another question = %d", w.Code)
+	}
+	if w, _ := do(t, h, req{method: "POST", path: "/api/games/rounds/nope/questions/1/start"}); w.Code != 404 {
+		t.Fatalf("start of an unknown round = %d", w.Code)
+	}
+
+	var a, b int
+	if _, err := fmt.Sscanf(round["prompt"].(string), "%d × %d", &a, &b); err != nil {
+		t.Fatal(err)
+	}
+	_, res := do(t, h, req{method: "POST", path: base + "/answers", body: fmt.Sprintf(`{"seq":1,"answer":"%d"}`, a*b)})
+	has(res, map[string]any{"correct": true, "points": 100.0, "speed_points": 50.0, "timed_out": false, "result": nil, "won": false})
+	has(res["round"].(map[string]any), map[string]any{"score": 100.0, "stage_correct": 1.0, "correct": 1.0})
+	_, res = do(t, h, req{method: "POST", path: base + "/answers", body: `{"seq":2,"answer":"","timed_out":true}`})
+	has(res, map[string]any{"correct": false, "points": 0.0, "speed_points": 0.0, "timed_out": true})
+
+	// Finish the game: the missed question comes back without a clock.
+	seq, returned := 3, false
+	for res["won"] != true {
+		now := res["round"].(map[string]any)
+		if now["limit_ms"] == nil {
+			returned = true
+			has(now, map[string]any{"full_speed_ms": nil, "remaining_ms": nil})
+		}
+		_, _ = fmt.Sscanf(now["prompt"].(string), "%d × %d", &a, &b)
+		_, res = do(t, h, req{method: "POST", path: base + "/answers", body: fmt.Sprintf(`{"seq":%d,"answer":"%d"}`, seq, a*b)})
+		seq++
+	}
+	if !returned {
+		t.Fatal("the missed question did not come back")
+	}
+	has(res["result"].(map[string]any), map[string]any{"score": 2900.0, "max_score": 3000.0, "stars": 5.0, "max_stars": 5.0, "earned_seconds": 0.0})
+	has(res["round"].(map[string]any), map[string]any{"status": "won", "stage": 3.0, "limit_ms": nil, "full_speed_ms": nil, "remaining_ms": nil, "score": 2900.0})
+
+	_, flags := do(t, h, req{method: "POST", path: "/api/games/flags/rounds", body: body})
+	has(flags, map[string]any{"limit_ms": 6000.0, "full_speed_ms": 0.0})
+	_, ov := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games?person=%d&group=1", p.ID)})
+	steps := ov["eligibility"].(map[string]any)["stars"].([]any)
+	if len(steps) != 5 {
+		t.Fatalf("stars = %v", steps)
+	}
+	has(steps[3].(map[string]any), map[string]any{"stars": 4.0, "min_percent": 70.0, "seconds": 240.0})
 }

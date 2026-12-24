@@ -3,19 +3,23 @@ package game
 import (
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 )
 
-// Multiplication asks a×b for factors From to To. A fact is the unordered
-// pair ("3x7"), shown in a random order.
-type Multiplication struct {
-	From, To int
-}
+const multiplicationName = "multiplication"
 
-// NewMultiplication is the built game: 3×3 to 12×12.
-func NewMultiplication() Multiplication { return Multiplication{From: 3, To: 12} }
+// Multiplication asks a×b, with larger factors in each stage. A fact is the
+// unordered pair ("3x7"), shown in a random order.
+type Multiplication struct{}
+
+// NewMultiplication is the game over multiplicationStages.
+func NewMultiplication() Multiplication { return Multiplication{} }
 
 // Name implements Game.
-func (Multiplication) Name() string { return "multiplication" }
+func (Multiplication) Name() string { return multiplicationName }
+
+// Sources implements Game.
+func (m Multiplication) Sources() []string { return []string{m.Name()} }
 
 // FactKey is the fact of a×b.
 func FactKey(a, b int) string {
@@ -25,68 +29,55 @@ func FactKey(a, b int) string {
 	return fmt.Sprintf("%dx%d", a, b)
 }
 
-// Facts implements Game: every pair a ≤ b, by a then b.
-func (m Multiplication) Facts() []string {
-	var out []string
-	for a := m.From; a <= m.To; a++ {
-		for b := a; b <= m.To; b++ {
-			out = append(out, FactKey(a, b))
+func product(a, b int) string { return fmt.Sprintf("%d × %d", a, b) }
+
+// pairs lists the pairs a ≤ b of a stage, by a then b.
+func (Multiplication) pairs(stage int) [][2]int {
+	st := multiplicationStages[stage-1]
+	var out [][2]int
+	for a := st.a.from; a <= st.a.to; a++ {
+		for b := max(a, st.b.from); b <= st.b.to; b++ {
+			out = append(out, [2]int{a, b})
 		}
 	}
 	return out
 }
 
-// Weight is how strongly a fact is favoured: unseen facts and facts that
-// are often wrong, slow or recently wrong come up more.
-func Weight(s Stat) float64 {
-	if s.Attempts == 0 {
-		return 3
+// Facts implements Game: every pair, by stage.
+func (m Multiplication) Facts() []Fact {
+	var out []Fact
+	for stage := 1; stage <= Stages; stage++ {
+		for _, p := range m.pairs(stage) {
+			out = append(out, Fact{
+				Key: FactKey(p[0], p[1]), Label: product(p[0], p[1]), Answer: strconv.Itoa(p[0] * p[1]),
+				Limit: multiplicationStages[stage-1].limit,
+			})
+		}
 	}
-	w := 1 + 6*float64(s.Wrong)/float64(s.Attempts)
-	w += min(float64(s.AvgMS())/2000, 3) // slow: up to +3 at 6 s
-	if s.Streak == 0 {
-		w += 2 // the last answer was wrong
-	}
-	if MasteryOf(s) == LevelMastered {
-		w /= 2
-	}
-	return w
+	return out
 }
 
-// NewItems implements Game: n distinct facts drawn by Weight without
-// replacement, each shown in a random order.
-func (m Multiplication) NewItems(rng *rand.Rand, stats map[string]Stat, n int) []Item {
-	type cand struct {
-		a, b int
-		w    float64
-	}
-	var cs []cand
-	for a := m.From; a <= m.To; a++ {
-		for b := a; b <= m.To; b++ {
-			cs = append(cs, cand{a, b, Weight(stats[FactKey(a, b)])})
+// NewItems implements Game: distinct pairs of the stage drawn by Weight, each
+// shown in a random order.
+func (m Multiplication) NewItems(rng *rand.Rand, d Draw) []Item {
+	limit := multiplicationStages[d.Stage-1].limit
+	seen, used := d.Stats[m.Name()], d.used(m.Name())
+	var cs []candidate[[2]int]
+	for _, p := range m.pairs(d.Stage) {
+		if key := FactKey(p[0], p[1]); !used[key] {
+			cs = append(cs, candidate[[2]int]{p, Weight(seen[key], limit)})
 		}
 	}
-	items := make([]Item, 0, n)
-	for len(items) < n && len(cs) > 0 {
-		var total float64
-		for _, c := range cs {
-			total += c.w
-		}
-		x := rng.Float64() * total
-		i := 0
-		for ; i < len(cs)-1; i++ {
-			if x < cs[i].w {
-				break
-			}
-			x -= cs[i].w
-		}
-		c := cs[i]
-		cs = append(cs[:i], cs[i+1:]...)
-		a, b := c.a, c.b
+	items := make([]Item, 0, d.N)
+	for _, p := range draw(rng, cs, d.N) {
+		a, b := p[0], p[1]
 		if rng.IntN(2) == 1 {
 			a, b = b, a
 		}
-		items = append(items, Item{Fact: FactKey(a, b), Prompt: fmt.Sprintf("%d × %d", a, b), Answer: a * b})
+		items = append(items, Item{
+			Game: m.Name(), Fact: FactKey(a, b), Kind: KindNumber, Prompt: product(a, b), Answer: strconv.Itoa(a * b),
+			Stage: d.Stage, Clock: Clock{Limit: limit, FullSpeed: multiplicationFullSpeed},
+		})
 	}
 	return items
 }

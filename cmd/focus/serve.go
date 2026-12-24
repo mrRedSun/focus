@@ -101,7 +101,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Status: service.NewStatus(st, service.StatusSettings{
 			PollInterval: cfg.PollInterval, SharedFallback: cfg.Shared.Fallback, BlockMinSightings: cfg.BlockMinSightings,
 		}, now).WithEnforcement(runner),
-		Games: service.NewGames(st, led, runner, []game.Game{game.NewMultiplication()}, cfg.Location,
+		Games: service.NewGames(st, led, runner, game.All(), cfg.Location,
 			log.With("component", "games"), now, uint64(time.Now().UnixNano())),
 	}, httpapi.Options{TrustedProxies: cfg.TrustedProxies, AdminUsers: cfg.AdminUsers, Timezone: cfg.Location.String(), UI: webui.Handler()})
 
