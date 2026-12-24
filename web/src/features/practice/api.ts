@@ -51,7 +51,8 @@ export interface GameStatus {
 export interface AnswerResult {
   correct: boolean;
   prompt: string;
-  expected: number;
+  /** The right answer. A number from older servers, text from newer ones. */
+  expected: number | string;
   won: boolean;
   round: Round;
   grant: { start: string; until: string } | null;
