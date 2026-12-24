@@ -14,7 +14,14 @@ All notable changes to this project are documented here. The format follows
   of the group's reward. Below that nothing is earned, and the round does not
   count towards the day's rewarded rounds. A round that is open
   during the upgrade is abandoned.
-- Multiplication practice is an animated arcade game: every question is a wall
+- The Practice page offers four games: Multiplication, Flags, Capitals and
+  Mixed. It shows how much of each is mastered, opens with the last one played
+  (or the one in the address, `/practice?game=flags`) and continues a game in
+  progress. Flags and capitals are answered with one tap or the keys 1 to 4.
+  What the player knows is shown by region.
+- The Today page, the Groups page and the About page say that a game earns up
+  to the group's minutes, because the score decides.
+- Practice is an animated arcade game: every question is a wall
   that comes closer as its clock runs down, points fill a bar with the stars,
   a combo makes the scene stronger, and the result counts up the earned
   minutes. Sound effects can be switched on. Reduced motion is respected. The
@@ -36,7 +43,7 @@ All notable changes to this project are documented here. The format follows
 - Practice rounds of flags, capitals and mixed questions in the API: four
   options per question, statistics per country, and the same break as for
   multiplication. `GET /api/games` lists the games with the progress in each.
-  The dashboard still offers multiplication only. The `expected` answer in
+  The `expected` answer in
   the API is now a string. The flags come from flag-icons 7.9.0 (MIT).
 - An About page in the dashboard explains how focus works: the path from a
   device to a counted minute, which server is which website, what counts as a
