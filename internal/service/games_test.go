@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -119,7 +120,7 @@ func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
 	f := newGameFixture(t)
 	ctx := context.Background()
 	st, err := f.g.Status(ctx, "multiplication", f.person.ID, groupPtr(f.reddit.ID))
-	if err != nil || !st.Eligibility.Rewardable || st.Eligibility.RewardMin != 5 || st.Eligibility.MaxRounds != 5 || len(st.Mastery) != 132 {
+	if err != nil || !st.Eligibility.Rewardable || st.Eligibility.RewardMin != 5 || st.Eligibility.MaxRounds != 5 || len(st.Mastery) != 77 {
 		t.Fatalf("status = %+v %v", st.Eligibility, err)
 	}
 	v := f.start(t, groupPtr(f.reddit.ID))
@@ -156,6 +157,42 @@ func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
 	}
 	if learned != game.RoundSize || wrong != 1 || st.Eligibility.RoundsToday != 1 || st.Active != nil {
 		t.Fatalf("mastery: %d facts, %d wrong, rounds %d, active %v", learned, wrong, st.Eligibility.RoundsToday, st.Active)
+	}
+}
+
+// A round stored when a game had 30 questions keeps them and can be
+// finished.
+func TestARoundOfThirtyQuestionsCanStillBeFinished(t *testing.T) {
+	f := newGameFixture(t)
+	ctx := context.Background()
+	v := f.start(t, groupPtr(f.reddit.ID))
+	stored, err := f.s.GetRound(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := make([]game.Item, 30)
+	for i := range items {
+		a, b := 13+i%10/2, 14+i%2 // products that are no longer asked
+		items[i] = game.Item{
+			Game: "multiplication", Fact: game.FactKey(a, b), Kind: game.KindNumber, Prompt: "q", Answer: strconv.Itoa(a * b),
+			Stage: i/10 + 1, Clock: game.Clock{Limit: 25 * time.Second, FullSpeed: 5 * time.Second},
+		}
+	}
+	old := game.NewRound(items)
+	old.Rules = 1 // the mark of the rounds stored then
+	state, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.s.ReplaceState(ctx, v.ID, stored.State, state); err != nil || !ok {
+		t.Fatalf("replace: %v %v", ok, err)
+	}
+	if again := f.start(t, groupPtr(f.reddit.ID)); again.ID != v.ID || again.Total != 30 || again.StageTotal != 10 || again.MaxScore != 3000 {
+		t.Fatalf("resumed = %+v", again)
+	}
+	res := f.win(t, v.ID)
+	if res.Grant == nil || res.Round.Answered != 30 || res.Result.Stars != 5 {
+		t.Fatalf("win = %+v", res)
 	}
 }
 

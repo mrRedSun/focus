@@ -5,8 +5,13 @@ import (
 	"time"
 )
 
-// newWeight is the weight of a fact that was never asked.
-const newWeight = 3
+// newWeight is the weight of a fact that was never asked. A little-known
+// country weighs only rareNewWeight until it was, so that those already met
+// come back more often than new ones appear.
+const (
+	newWeight     = 3
+	rareNewWeight = 1
+)
 
 // Weight is how strongly a fact is favoured: unseen facts and facts that
 // are often wrong, slow for their time limit or recently wrong come up more.

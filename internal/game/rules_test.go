@@ -39,22 +39,22 @@ func TestPoints(t *testing.T) {
 		{"just after the start", flags, 1, 1 * ms, 49, false},
 
 		{"halfway", mult, 1, 6500 * ms, 25, false},
-		{"halfway", mult, 2, 8500 * ms, 25, false},
-		{"halfway", mult, 3, 15000 * ms, 25, false},
-		{"halfway", flags, 1, 3000 * ms, 25, false},
-		{"halfway", flags, 2, 3000 * ms, 25, false},
-		{"halfway", flags, 3, 2500 * ms, 25, false},
+		{"halfway", mult, 2, 7500 * ms, 25, false},
+		{"halfway", mult, 3, 8500 * ms, 25, false},
+		{"halfway", flags, 1, 3500 * ms, 25, false},
+		{"halfway", flags, 2, 3500 * ms, 25, false},
+		{"halfway", flags, 3, 3500 * ms, 25, false},
 		{"halfway", capitals, 1, 4000 * ms, 25, false},
-		{"halfway", capitals, 2, 3500 * ms, 25, false},
-		{"halfway", capitals, 3, 3000 * ms, 25, false},
+		{"halfway", capitals, 2, 4000 * ms, 25, false},
+		{"halfway", capitals, 3, 4000 * ms, 25, false},
 
 		{"at the limit", mult, 1, 8000 * ms, 0, false},
-		{"at the limit", mult, 3, 25000 * ms, 0, false},
-		{"at the limit", flags, 3, 5000 * ms, 0, false},
-		{"inside the tolerance", mult, 2, 13000 * ms, 0, false},
-		{"inside the tolerance", flags, 1, 7000 * ms, 0, false},
-		{"after the tolerance", mult, 2, 13001 * ms, 0, true},
-		{"after the tolerance", flags, 1, 7001 * ms, 0, true},
+		{"at the limit", mult, 3, 12000 * ms, 0, false},
+		{"at the limit", flags, 3, 7000 * ms, 0, false},
+		{"inside the tolerance", mult, 2, 11000 * ms, 0, false},
+		{"inside the tolerance", flags, 1, 8000 * ms, 0, false},
+		{"after the tolerance", mult, 2, 11001 * ms, 0, true},
+		{"after the tolerance", flags, 1, 8001 * ms, 0, true},
 	} {
 		r := one(t, tc.g, tc.stage)
 		it, _ := r.Current()
@@ -100,16 +100,16 @@ func TestAMissedQuestionGivesNoPoints(t *testing.T) {
 
 func TestStars(t *testing.T) {
 	for _, tc := range []struct{ score, stars int }{
-		{0, 0}, {1199, 0}, {1200, 1}, {1499, 1}, {1500, 2}, {1799, 2}, {1800, 3}, {2099, 3}, {2100, 4}, {2549, 4}, {2550, 5}, {3000, 5},
+		{0, 0}, {719, 0}, {720, 1}, {899, 1}, {900, 2}, {1079, 2}, {1080, 3}, {1259, 3}, {1260, 4}, {1529, 4}, {1530, 5}, {1800, 5},
 	} {
-		if got := StarsFor(tc.score, 3000); got != tc.stars {
+		if got := StarsFor(tc.score, 1800); got != tc.stars {
 			t.Errorf("%d points = %d stars, want %d", tc.score, got, tc.stars)
 		}
 	}
 	if StarsFor(0, 0) != 0 {
 		t.Error("stars without questions")
 	}
-	if r := Play(NewFlags(), testRNG(), nil); r.MaxScore() != 3000 || MaxStars() != 5 {
+	if r := Play(NewFlags(), testRNG(), nil); len(r.Items) != 18 || r.MaxScore() != 1800 || MaxStars() != 5 {
 		t.Errorf("max score %d, max stars %d", r.MaxScore(), MaxStars())
 	}
 	if Earned(1, 5*time.Minute) != time.Minute || Earned(5, 3*time.Minute) != 3*time.Minute || Earned(2, 3*time.Minute) != 72*time.Second || Earned(0, time.Hour) != 0 {
@@ -177,7 +177,7 @@ func TestOnlyTheFirstStartReportCounts(t *testing.T) {
 		}
 	}
 	later := at.Add(4 * time.Second)
-	if left, ok := r.Remaining(later); !ok || left != 2*time.Second || r.Took(at.Add(-time.Hour), later) != 4*time.Second {
+	if left, ok := r.Remaining(later); !ok || left != 3*time.Second || r.Took(at.Add(-time.Hour), later) != 4*time.Second {
 		t.Fatalf("remaining %v %v", left, ok)
 	}
 	if left, ok := r.Remaining(at.Add(time.Minute)); !ok || left != 0 {
@@ -192,8 +192,8 @@ func TestOnlyTheFirstStartReportCounts(t *testing.T) {
 	}
 }
 
-// Tapping at random does not pay: whole games, a tap every two seconds.
-func TestRandomTappingEarnsNothing(t *testing.T) {
+// Tapping at random rarely pays: whole games, a tap every two seconds.
+func TestRandomTappingRarelyEarns(t *testing.T) {
 	for _, g := range []Game{NewFlags(), NewCapitals()} {
 		t.Run(g.Name(), func(t *testing.T) {
 			t.Parallel()
@@ -213,7 +213,7 @@ func TestRandomTappingEarnsNothing(t *testing.T) {
 					stars++
 				}
 			}
-			if stars*100 > games {
+			if stars*1000 > games*25 { // 2.5%
 				t.Fatalf("%d of %d games reached a star", stars, games)
 			}
 		})
@@ -221,8 +221,8 @@ func TestRandomTappingEarnsNothing(t *testing.T) {
 }
 
 // The exact chance that random taps, each after the given time, reach a
-// star. It is too close to 1% at one second for a simulation to decide. A
-// script that taps at once gets there in 5% of its games, for one star.
+// star: 8 right of 18, in under 6% of games even for a script that taps at
+// once, and for one star. The daily cap bounds it.
 func TestTheChanceOfAStarByTappingAtRandom(t *testing.T) {
 	chance := func(g Game, took time.Duration) float64 {
 		r := Play(g, testRNG(), nil)
@@ -248,11 +248,10 @@ func TestTheChanceOfAStarByTappingAtRandom(t *testing.T) {
 		return sum
 	}
 	for _, g := range []Game{NewFlags(), NewCapitals()} {
-		if p := chance(g, time.Second); p > 0.01 {
-			t.Errorf("%s: %.2f%% at one second per tap", g.Name(), p*100)
-		}
-		if p := chance(g, 0); p > 0.06 {
-			t.Errorf("%s: %.2f%% at once", g.Name(), p*100)
+		for _, took := range []time.Duration{0, time.Second} {
+			if p := chance(g, took); p > 0.06 {
+				t.Errorf("%s: %.2f%% at %s per tap", g.Name(), p*100, took)
+			}
 		}
 	}
 }

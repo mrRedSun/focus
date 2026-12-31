@@ -114,10 +114,10 @@ func TestOverviewCountsWhatIsKnown(t *testing.T) {
 			t.Errorf("%s: levels %v do not add up to %d", g.Name, g.Levels, g.Total)
 		}
 	}
-	if !slices.Equal(names, gameNames) || total["multiplication"] != 132 || total["flags"] != 195 || total["capitals"] != 192 || total["mixed"] != 519 {
+	if !slices.Equal(names, gameNames) || total["multiplication"] != 77 || total["flags"] != 195 || total["capitals"] != 192 || total["mixed"] != 464 {
 		t.Fatalf("games %v, totals %v", names, total)
 	}
-	if f, m := ov.Games[1].Levels, ov.Games[3].Levels; f[game.LevelGood] != 30 || f[game.LevelNew] != 165 || m[game.LevelGood] != 30 || m[game.LevelNew] != 489 {
+	if f, m := ov.Games[1].Levels, ov.Games[3].Levels; f[game.LevelGood] != 18 || f[game.LevelNew] != 177 || m[game.LevelGood] != 18 || m[game.LevelNew] != 446 {
 		t.Fatalf("flags %v, mixed %v", f, m)
 	}
 	if ov.Active == nil || ov.Active.ID != running.ID || ov.Eligibility.Reason != NoRewardNoGroup {

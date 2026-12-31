@@ -11,8 +11,9 @@ import (
 	"github.com/mrRedSun/focus/internal/countries"
 )
 
-// Every game's rounds keep the promises of the API: ten different
-// questions in each stage, none repeated in a later one, and four different options of which exactly one is right.
+// Every game's rounds keep the promises of the API: six different
+// questions in each stage, none repeated in a later one, and four different
+// options of which exactly one is right.
 func TestGeneratedRoundsOfEveryGame(t *testing.T) {
 	byCode := map[string]countries.Country{}
 	codeOf := map[string]string{} // by name and by capital
@@ -63,13 +64,13 @@ func TestGeneratedRoundsOfEveryGame(t *testing.T) {
 	}
 }
 
-// checkShares wants every source of a game in a stage: at least three
+// checkShares wants every source of a game in a stage, in equal parts: two
 // questions of each in a mixed one.
 func checkShares(t *testing.T, g Game, perGame map[string]int) {
 	t.Helper()
 	for _, src := range g.Sources() {
-		if want := StageSize / len(g.Sources()); perGame[src] < want {
-			t.Fatalf("%d questions of %s in a stage, want at least %d", perGame[src], src, want)
+		if want := StageSize / len(g.Sources()); perGame[src] != want {
+			t.Fatalf("%d questions of %s in a stage, want %d", perGame[src], src, want)
 		}
 	}
 }
@@ -84,11 +85,8 @@ func checkOptions(t *testing.T, it Item, c countries.Country, codeOf map[string]
 		if !known {
 			t.Fatalf("option %q of %+v is no answer of the game", o, it)
 		}
-		if it.Game == "flags" && it.Stage == Stages {
-			if code != c.Code && !slices.Contains(countries.SimilarFlags(c.Code), code) {
-				t.Fatalf("in the last stage the flag of %s is not similar to %s", o, c.Name)
-			}
-		} else if byCode[code].Region != c.Region {
+		// Nothing is known yet, so no stage offers look-alikes.
+		if byCode[code].Region != c.Region {
 			t.Fatalf("option %q for %s is not from %s", o, c.Name, c.Region)
 		}
 		codes = append(codes, code)
@@ -118,7 +116,7 @@ func TestOptionsFallBackToOtherRegions(t *testing.T) {
 		{Code: "CC", Name: "C", Capital: "c", Region: countries.Europe},
 		{Code: "DD", Name: "D", Capital: "d", Region: countries.Asia},
 	}
-	got := g.options(testRNG(), g.countries[0], 1)
+	got := g.options(testRNG(), g.countries[0], false)
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"a", "b", "c", "d"}) {
 		t.Fatalf("options = %v", got)
@@ -140,56 +138,165 @@ func TestCapitalsLeavesOutCountriesWithoutAnAgreedCapital(t *testing.T) {
 	}
 }
 
-// Each stage draws from its own difficulty, whatever was learned before.
-func TestEveryStageHasItsDifficulty(t *testing.T) {
+// Each stage has its factors and its time limit, the same in every game.
+func TestEveryStageHasItsFactorsAndClocks(t *testing.T) {
 	t.Parallel()
-	tier := map[string]int{}
-	learned := Stats{"flags": {}, "capitals": {}}
-	for _, c := range countries.All() {
-		tier[c.Code] = int(c.Tier)
-		if c.Tier == countries.WidelyKnown {
-			s := Stat{Fact: c.Code}
-			for range 4 {
-				s = s.Record(true, time.Second, time.Now())
-			}
-			learned["flags"][c.Code], learned["capitals"][c.Code] = s, s
-		}
-	}
-	factors := [Stages][2]span{{{3, 12}, {3, 12}}, {{3, 9}, {13, 19}}, {{13, 19}, {13, 19}}}
+	factors := [Stages][2]span{{{3, 9}, {3, 9}}, {{3, 9}, {10, 12}}, {{3, 6}, {13, 19}}}
 	in := func(n int, s span) bool { return n >= s.from && n <= s.to }
+	flags, capitals := Clock{Limit: 7 * time.Second}, Clock{Limit: 8 * time.Second}
 	clocks := map[string][Stages]Clock{
-		"multiplication": {{8 * time.Second, 5 * time.Second}, {12 * time.Second, 5 * time.Second}, {25 * time.Second, 5 * time.Second}},
-		"flags":          {{Limit: 6 * time.Second}, {Limit: 6 * time.Second}, {Limit: 5 * time.Second}},
-		"capitals":       {{Limit: 8 * time.Second}, {Limit: 7 * time.Second}, {Limit: 6 * time.Second}},
+		"multiplication": {{8 * time.Second, 5 * time.Second}, {10 * time.Second, 5 * time.Second}, {12 * time.Second, 5 * time.Second}},
+		"flags":          {flags, flags, flags},
+		"capitals":       {capitals, capitals, capitals},
 	}
 	for _, g := range All() {
 		for seed := range uint64(60) {
-			stats := Stats(nil)
-			if seed%2 == 1 {
-				stats = learned
-			}
-			var ownTier, countryQuestions [Stages]int
-			for _, it := range Play(g, rand.New(rand.NewPCG(seed, 4)), stats).Items {
+			for _, it := range Play(g, rand.New(rand.NewPCG(seed, 4)), nil).Items {
 				if it.Clock != clocks[it.Game][it.Stage-1] {
 					t.Fatalf("clock of %+v", it)
 				}
-				if it.Game == "multiplication" {
-					var a, b int
-					_, _ = fmtSscan(it.Prompt, &a, &b)
-					if f := factors[it.Stage-1]; !in(min(a, b), f[0]) || !in(max(a, b), f[1]) {
-						t.Fatalf("%s in stage %d", it.Prompt, it.Stage)
-					}
+				if it.Game != "multiplication" {
 					continue
 				}
-				countryQuestions[it.Stage-1]++
-				if tier[it.Fact] == it.Stage {
-					ownTier[it.Stage-1]++
+				var a, b int
+				if _, err := fmtSscan(it.Prompt, &a, &b); err != nil {
+					t.Fatal(err)
+				}
+				if f := factors[it.Stage-1]; !in(min(a, b), f[0]) || !in(max(a, b), f[1]) {
+					t.Fatalf("%s in stage %d", it.Prompt, it.Stage)
 				}
 			}
-			for i := range Stages {
-				n := countryQuestions[i]
-				if ownTier[i]*10 < n*6 || n > 0 && ownTier[i] == n {
-					t.Fatalf("%s, stage %d: %d of %d countries of its tier", g.Name(), i+1, ownTier[i], n)
+		}
+	}
+}
+
+// tiers is the familiarity tier of every country by its code.
+func tiers() map[string]int {
+	out := map[string]int{}
+	for _, c := range countries.All() {
+		out[c.Code] = int(c.Tier)
+	}
+	return out
+}
+
+// Little-known countries are spread over the stages in a fixed mix, also when
+// all of them are due because they were missed. A mixed stage has no more of
+// them than a stage of one game.
+func TestEveryStageHasItsMixOfFamiliarity(t *testing.T) {
+	t.Parallel()
+	mix := [Stages][3]int{{4, 2, 0}, {3, 2, 1}, {2, 2, 2}}
+	tier := tiers()
+	missed := Stats{"flags": {}, "capitals": {}}
+	for code, n := range tier {
+		if n == int(countries.LittleKnown) {
+			s := Stat{Fact: code}
+			for range 3 {
+				s = s.Record(false, 8*time.Second, time.Now())
+			}
+			missed["flags"][code], missed["capitals"][code] = s, s
+		}
+	}
+	for _, g := range []Game{NewFlags(), NewCapitals(), All()[3]} {
+		t.Run(g.Name(), func(t *testing.T) {
+			t.Parallel()
+			var mostRare [Stages]int
+			for seed := range uint64(300) {
+				for _, stats := range []Stats{nil, missed} {
+					var got [Stages][3]int
+					for _, it := range Play(g, rand.New(rand.NewPCG(seed, 9)), stats).Items {
+						if it.Game != "multiplication" {
+							got[it.Stage-1][tier[it.Fact]-1]++
+						}
+					}
+					for i, n := range got {
+						mostRare[i] = max(mostRare[i], n[2])
+						if g.Name() != "mixed" && n != mix[i] {
+							t.Fatalf("seed %d, stage %d: countries by tier %v, want %v", seed, i+1, n, mix[i])
+						}
+						if g.Name() == "mixed" && (n[0]+n[1]+n[2] != 4 || n[2] > mix[i][2]) {
+							t.Fatalf("seed %d, stage %d: countries by tier %v, at most %d little-known", seed, i+1, n, mix[i][2])
+						}
+					}
+				}
+			}
+			if want := [Stages]int{0, 1, 2}; mostRare != want {
+				t.Fatalf("most little-known countries by stage %v, want %v", mostRare, want)
+			}
+		})
+	}
+}
+
+// A little-known country already met comes back more often than a new one
+// appears, also when its record is an easy one.
+func TestNewLittleKnownCountriesComeUpLessThanMetOnes(t *testing.T) {
+	t.Parallel()
+	tier := tiers()
+	if tier["TV"] != int(countries.LittleKnown) {
+		t.Fatal("Tuvalu is no longer little-known")
+	}
+	// Right once, at half the limit: as heavy as a new well-known country.
+	stats := Stats{"flags": {"TV": Stat{Fact: "TV"}.Record(true, 3500*time.Millisecond, time.Now())}}
+	others := 0
+	for code, n := range tier {
+		if n == int(countries.LittleKnown) && code != "TV" {
+			others++
+		}
+	}
+	g := NewFlags()
+	tv, rest := 0, 0
+	for seed := range uint64(4000) {
+		for _, it := range g.NewItems(rand.New(rand.NewPCG(seed, 10)), Draw{Stage: 3, N: StageSize, Stats: stats}) {
+			switch {
+			case it.Fact == "TV":
+				tv++
+			case tier[it.Fact] == int(countries.LittleKnown):
+				rest++
+			}
+		}
+	}
+	if tv*others < 2*rest {
+		t.Fatalf("Tuvalu came %d times, %d new little-known countries %d times together", tv, others, rest)
+	}
+}
+
+// The flags that look most like the right one are offered only in the last
+// stage, and only for a flag the player already knows.
+func TestLookAlikeFlagsAreForKnownFlagsInTheLastStage(t *testing.T) {
+	t.Parallel()
+	g := NewFlags()
+	codeOf, region := map[string]string{}, map[string]countries.Region{}
+	for _, c := range countries.All() {
+		codeOf[c.Name], region[c.Code] = c.Code, c.Region
+	}
+	records := map[Level]Stat{
+		LevelNew:      {},
+		LevelLearning: {Attempts: 1, Wrong: 1, TotalMS: 1000},
+		LevelGood:     {Attempts: 1, Streak: 1, TotalMS: 6000},
+		LevelMastered: {Attempts: 3, Streak: 3, TotalMS: 3000},
+	}
+	for level, record := range records {
+		stats := Stats{"flags": {}}
+		for _, f := range g.Facts() {
+			if got := MasteryOf(record, f.Limit); got != level {
+				t.Fatalf("record is %s, want %s", got, level)
+			}
+			stats["flags"][f.Key] = record
+		}
+		for stage := 1; stage <= Stages; stage++ {
+			alike := stage == Stages && (level == LevelGood || level == LevelMastered)
+			for seed := range uint64(50) {
+				for _, it := range g.NewItems(rand.New(rand.NewPCG(seed, 11)), Draw{Stage: stage, N: StageSize, Stats: stats}) {
+					similar := countries.SimilarFlags(it.Fact)
+					for _, o := range it.Options {
+						code := codeOf[o]
+						ok := region[code] == region[it.Fact]
+						if alike {
+							ok = slices.Contains(similar, code)
+						}
+						if !ok && code != it.Fact {
+							t.Fatalf("%s, stage %d: %s offered for %s (look-alikes wanted: %v)", level, stage, o, it.Answer, alike)
+						}
+					}
 				}
 			}
 		}

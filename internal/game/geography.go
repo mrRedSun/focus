@@ -9,8 +9,8 @@ import (
 )
 
 // geography is what the country games share: a fact is a country (its
-// code), stage n asks mostly about countries of familiarity tier n, a
-// question has four options, and the wrong ones come from the same region
+// code), each stage asks about a set mix of familiarity tiers (see tierMix),
+// a question has four options, and the wrong ones come from the same region
 // first.
 type geography struct {
 	name      string
@@ -20,10 +20,10 @@ type geography struct {
 	// ambiguous reports whether the answers of two countries could both be
 	// right for one question, so they are never offered together.
 	ambiguous func(a, b countries.Country) bool
-	// limits are the time limits by stage.
-	limits [Stages]time.Duration
+	// limit is the time limit of every question.
+	limit time.Duration
 	// similar, when set, lists the countries that are hardest to tell from
-	// one: the wrong options of the last stage.
+	// one: the wrong options in the last stage, once that one is known.
 	similar func(countries.Country) []string
 }
 
@@ -37,45 +37,79 @@ func (g geography) Sources() []string { return []string{g.name} }
 func (g geography) Facts() []Fact {
 	out := make([]Fact, 0, len(g.countries))
 	for _, c := range g.countries {
-		out = append(out, Fact{Key: c.Code, Label: c.Name, Answer: g.answer(c), Region: string(c.Region), Limit: g.limits[c.Tier-1]})
+		out = append(out, Fact{Key: c.Code, Label: c.Name, Answer: g.answer(c), Region: string(c.Region), Limit: g.limit})
 	}
 	return out
 }
 
-// NewItems implements Game: different countries drawn by Weight, mostly of
-// the stage's tier. The others keep a share in every stage, so that what
-// was learned in one is practised in all.
+// NewItems implements Game: different countries, as many of each tier as
+// tierShare says, drawn by weight within the tier.
 func (g geography) NewItems(rng *rand.Rand, d Draw) []Item {
 	seen, used := d.Stats[g.name], d.used(g.name)
-	var focus, others []candidate[countries.Country]
+	var byTier [countries.LittleKnown][]candidate[countries.Country]
 	for _, c := range g.countries {
 		if used[c.Code] {
 			continue
 		}
-		cand := candidate[countries.Country]{c, Weight(seen[c.Code], g.limits[c.Tier-1])}
-		if int(c.Tier) == d.Stage {
-			focus = append(focus, cand)
-		} else {
-			others = append(others, cand)
+		weight := Weight(seen[c.Code], g.limit)
+		if c.Tier == countries.LittleKnown && seen[c.Code].Attempts == 0 {
+			weight = rareNewWeight
 		}
+		byTier[c.Tier-1] = append(byTier[c.Tier-1], candidate[countries.Country]{c, weight})
 	}
-	n := (d.N*focusTenths + 5) / 10 // rounded
-	picked := append(draw(rng, focus, n), draw(rng, others, d.N-n)...)
+	var picked []countries.Country
+	for i, n := range tierShare(rng, d) {
+		picked = append(picked, draw(rng, byTier[i], n)...)
+	}
 	shuffle(rng, picked)
 	items := make([]Item, 0, d.N)
 	for _, c := range picked {
+		level := MasteryOf(seen[c.Code], g.limit)
+		lookAlikes := d.Stage == Stages && (level == LevelGood || level == LevelMastered)
 		items = append(items, Item{
-			Game: g.name, Fact: c.Code, Kind: KindChoice, Prompt: g.prompt(c), Answer: g.answer(c), Options: g.options(rng, c, d.Stage),
-			Stage: d.Stage, Clock: Clock{Limit: g.limits[d.Stage-1]},
+			Game: g.name, Fact: c.Code, Kind: KindChoice, Prompt: g.prompt(c), Answer: g.answer(c), Options: g.options(rng, c, lookAlikes),
+			Stage: d.Stage, Clock: Clock{Limit: g.limit},
 		})
 	}
 	return items
 }
 
+// tierByCode is the familiarity tier of every country.
+var tierByCode = func() map[string]countries.Tier {
+	out := map[string]countries.Tier{}
+	for _, c := range countries.All() {
+		out[c.Code] = c.Tier
+	}
+	return out
+}()
+
+// tierShare is how many countries of each tier to ask about: d.N picked at
+// random from what the stage's tierMix has left after the countries the round
+// already asks about in that stage, of whichever game.
+func tierShare(rng *rand.Rand, d Draw) (share [countries.LittleKnown]int) {
+	left := tierMix[d.Stage-1]
+	for _, it := range d.Asked {
+		if tier, ok := tierByCode[it.Fact]; ok && it.Stage == d.Stage {
+			left[tier-1]--
+		}
+	}
+	var slots []int // one tier index for each country left
+	for i, n := range left {
+		for range n {
+			slots = append(slots, i)
+		}
+	}
+	shuffle(rng, slots)
+	for _, i := range slots[:min(d.N, len(slots))] {
+		share[i]++
+	}
+	return share
+}
+
 // options returns the answer for c and three wrong ones in random order:
-// from c's region, and from the others only when that has too few. In the
-// last stage similar ones come first.
-func (g geography) options(rng *rand.Rand, c countries.Country, stage int) []string {
+// from c's region, and from the others only when that has too few. With
+// lookAlikes, similar ones come first.
+func (g geography) options(rng *rand.Rand, c countries.Country, lookAlikes bool) []string {
 	picked := []countries.Country{c}
 	pick := func(eligible func(countries.Country) bool) {
 		for _, i := range rng.Perm(len(g.countries)) {
@@ -85,7 +119,7 @@ func (g geography) options(rng *rand.Rand, c countries.Country, stage int) []str
 			}
 		}
 	}
-	if stage == Stages && g.similar != nil {
+	if lookAlikes && g.similar != nil {
 		similar := g.similar(c)
 		pick(func(o countries.Country) bool { return slices.Contains(similar, o.Code) })
 	}
@@ -119,7 +153,7 @@ func NewFlags() Flags {
 		prompt:    func(countries.Country) string { return "Which country's flag is this?" },
 		answer:    func(c countries.Country) string { return c.Name },
 		ambiguous: func(a, b countries.Country) bool { return countries.FlagsLookAlike(a.Code, b.Code) },
-		limits:    flagLimits,
+		limit:     flagLimit,
 		similar:   func(c countries.Country) []string { return countries.SimilarFlags(c.Code) },
 	}}
 }
@@ -144,7 +178,7 @@ func NewCapitals() Capitals {
 		prompt:    func(c countries.Country) string { return c.Name },
 		answer:    func(c countries.Country) string { return c.Capital },
 		ambiguous: func(a, b countries.Country) bool { return a.Capital == b.Capital },
-		limits:    capitalLimits,
+		limit:     capitalLimit,
 	}}
 }
 
