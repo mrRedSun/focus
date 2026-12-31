@@ -408,23 +408,26 @@ end
 
 - On a blocked card ("Earn 5 minutes", with the group's reward) and on the
   Practice page. There are four games: multiplication, flags (which
-  country's flag is this?), capitals, and mixed, which asks at least three
-  questions of each in every stage. The page opens with the last game played,
+  country's flag is this?), capitals, and mixed, which asks two questions of
+  each in every stage. The page opens with the last game played,
   or the one its address names (`/practice?group=1&game=flags`). A round in
   progress can be continued there; the page says when another game would end
   it.
-- A round is one whole game: three stages of ten questions, each harder. All
+- A round is one whole game: three stages of six questions, each harder. All
   numbers are in `internal/game/rules.go`. The dashboard calls the whole a
   game and its stages rounds.
 
   | | Stage 1 | Stage 2 | Stage 3 |
   | --- | --- | --- | --- |
-  | Multiplication | 3 to 12 × 3 to 12, 8 s | 3 to 9 × 13 to 19, 12 s | 13 to 19 × 13 to 19, 25 s |
-  | Flags | tier 1, 6 s | tier 2, 6 s | tier 3, similar flags as options, 5 s |
-  | Capitals | tier 1, 8 s | tier 2, 7 s | tier 3, 6 s |
+  | Multiplication | 3 to 9 × 3 to 9, 8 s | 3 to 9 × 10 to 12, 10 s | 3 to 6 × 13 to 19, 12 s |
+  | Flags: countries of tier 1, 2, 3 | 4, 2, 0, 7 s | 3, 2, 1, 7 s | 2, 2, 2, 7 s |
+  | Capitals: countries of tier 1, 2, 3 | 4, 2, 0, 8 s | 3, 2, 1, 8 s | 2, 2, 2, 8 s |
 
-  Eight of ten countries are of the stage's familiarity tier, the others of
-  the other two, so that what was learned in one stage is practised in all.
+  No product has two factors above 9. Little-known countries (tier 3) are
+  spread over the last two stages, among familiar ones, so that they can be
+  learned. In a mixed game the flags and capitals of a stage (two each) are
+  taken from one such mix of six, so a stage never has more tier 3 countries
+  than the table says, and the first has none.
 - Points: a right first answer gives 50, and up to 50 more for speed. In
   multiplication these stay full for 5 seconds, then fall evenly to 0 at the
   time limit; for flags and capitals they fall from the start. A wrong
@@ -432,7 +435,7 @@ end
   and the question comes back after two others (fewer at the end of its
   stage) until it is answered right, without a clock and without points.
   The round is over when every question was answered correctly.
-- Stars: 40, 50, 60, 70 and 85% of the 3000 points give 1 to 5 stars. Each is
+- Stars: 40, 50, 60, 70 and 85% of the 1800 points give 1 to 5 stars. Each is
   a fifth of the group's reward. Without a star nothing is earned and the
   round does not count towards the day's rewarded rounds.
 - The server measures the time. The dashboard reports when a question is on
@@ -473,8 +476,9 @@ end
     on top of the flying pieces it would flash more than three times a second.
 - Flags and capitals offer four options, in a new order each time. The
   wrong ones come from the same region (from others only if it is too
-  small) and in the last stage of the flags game from the six flags that look
-  most like the right one. They never could be right as well: flags that look the same (Chad
+  small). In the last stage of the flags game, a flag the person already knows
+  (good or mastered) gets them from the six flags that look most like it
+  instead. The wrong ones never could be right as well: flags that look the same (Chad
   and Romania, Indonesia and Monaco, Luxembourg and the Netherlands) are not
   offered together, and the other seat of a country with two is in no list.
 - Countries (`internal/countries`) are the 193 UN members and the two
@@ -485,11 +489,14 @@ end
 - It should teach: per person, game and fact (a country, or the unordered
   pair, so 3×7 and 7×3 share a record) the server keeps attempts, wrong answers, the correct
   streak and the answer time (each answer capped at 60 s). Questions are
-  drawn by weight without replacement: unseen facts 3, otherwise
+  drawn by weight without replacement: unseen facts 3 (an unseen tier 3
+  country only 1, so that those already met come back more often than new ones
+  appear), otherwise
   `1 + 6 × wrong rate + min(4 × average / time limit, 3)`, +2 when the last
   answer was wrong, halved once mastered (three right in a row, in half the
-  time limit or less on average). The limit is that of the stage the fact
-  belongs to. A mixed round
+  time limit or less on average). The limit is that of the game, or for a
+  product that of its stage. Records of products that are no longer asked stay
+  in the database and are not shown. A mixed round
   reads and writes the records of each question's own game and has none
   itself.
   The page shows the products of each stage in a grid and the countries by
@@ -557,8 +564,9 @@ end
   (by design only addresses exclusive to the group are used).
 - A script can answer the questions instantly, and a changed dashboard can
   report a question as shown later than it was. The daily cap bounds both.
-- Tapping at random reaches one star in under 1% of the flag and capital
-  rounds at one tap a second, and in 5% when a script taps at once.
+- Tapping at random reaches one star (8 right of 18) in about 6% of the flag
+  and capital rounds at one tap a second or faster, and in 2% at one tap every
+  two seconds. The daily cap bounds it.
 
 ## Devices and people
 
