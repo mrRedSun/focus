@@ -3,13 +3,15 @@ package game
 import (
 	"slices"
 	"time"
+
+	"github.com/mrRedSun/focus/internal/countries"
 )
 
 // The numbers of the game rules. A round (one whole game) has Stages stages
 // of StageSize questions, each stage harder than the one before.
 const (
 	Stages    = 3
-	StageSize = 10
+	StageSize = 6
 	// RoundSize is the number of questions in a round.
 	RoundSize = Stages * StageSize
 
@@ -24,10 +26,6 @@ const (
 	// tolerance is how long after the time limit an answer still counts,
 	// for the network.
 	tolerance = time.Second
-
-	// Of ten countries in a stage, focusTenths have the stage's
-	// familiarity; the others are from the other tiers.
-	focusTenths = 8
 )
 
 // starPercents are the shares of the points that give 1, 2, … stars.
@@ -64,17 +62,22 @@ var multiplicationStages = [Stages]struct {
 	a, b  span
 	limit time.Duration
 }{
-	{span{3, 12}, span{3, 12}, 8 * time.Second},
-	{span{3, 9}, span{13, 19}, 12 * time.Second},
-	{span{13, 19}, span{13, 19}, 25 * time.Second},
+	{span{3, 9}, span{3, 9}, 8 * time.Second},
+	{span{3, 9}, span{10, 12}, 10 * time.Second},
+	{span{3, 6}, span{13, 19}, 12 * time.Second},
 }
 
-// The time limits of each stage of the country games. Stage n asks mostly
-// about countries of familiarity tier n.
-var (
-	flagLimits    = [Stages]time.Duration{6 * time.Second, 6 * time.Second, 5 * time.Second}
-	capitalLimits = [Stages]time.Duration{8 * time.Second, 7 * time.Second, 6 * time.Second}
+// The time limits of the country games, the same in every stage.
+const (
+	flagLimit    = 7 * time.Second
+	capitalLimit = 8 * time.Second
 )
+
+// tierMix is how many countries of each familiarity tier, widely known first,
+// each stage of a country game asks about, so that little-known ones are
+// spread among familiar ones. The country games of a mixed round share one
+// stage's mix.
+var tierMix = [Stages][countries.LittleKnown]int{{4, 2, 0}, {3, 2, 1}, {2, 2, 2}}
 
 // MaxStars is the number of stars for the whole reward.
 func MaxStars() int { return len(starPercents) }

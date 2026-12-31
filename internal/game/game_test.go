@@ -160,8 +160,8 @@ func TestStatRecordAndMastery(t *testing.T) {
 func TestMultiplicationFacts(t *testing.T) {
 	m := NewMultiplication()
 	facts := m.Facts()
-	// 55 up to 12 × 12, 7 × 7 with one factor above it, 28 with both.
-	if len(facts) != 55+49+28 || facts[0] != (Fact{Key: "3x3", Label: "3 × 3", Answer: "9", Limit: 8 * time.Second}) || facts[len(facts)-1].Key != "19x19" {
+	// 28 up to 9 × 9, 21 with a factor of 10 to 12, 28 with one of 13 to 19.
+	if len(facts) != 28+21+28 || facts[0] != (Fact{Key: "3x3", Label: "3 × 3", Answer: "9", Limit: 8 * time.Second}) || facts[len(facts)-1].Key != "6x19" {
 		t.Fatalf("facts = %d %v", len(facts), facts)
 	}
 	seen := map[string]bool{}
@@ -183,6 +183,9 @@ func TestMultiplicationItemsAreValid(t *testing.T) {
 			var a, b int
 			if _, err := fmtSscan(it.Prompt, &a, &b); err != nil {
 				t.Fatalf("prompt %q: %v", it.Prompt, err)
+			}
+			if min(a, b) > 9 {
+				t.Fatalf("%s: both factors are above 9", it.Prompt)
 			}
 			if it.Answer != strconv.Itoa(a*b) || it.Kind != KindNumber || it.Game != "multiplication" || it.Fact != FactKey(a, b) {
 				t.Fatalf("item %+v", it)
@@ -217,7 +220,7 @@ func TestNewItemsFavourWeakFacts(t *testing.T) {
 			}
 		}
 	}
-	// Uniformly it would be in 10/55 ≈ 18% of rounds.
+	// Uniformly it would be in 6/28 ≈ 21% of rounds.
 	if hits < rounds*8/10 {
 		t.Fatalf("weak fact in %d of %d rounds", hits, rounds)
 	}

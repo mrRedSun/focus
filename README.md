@@ -128,7 +128,7 @@ catalogue change.
 - An earned break: a practice game lifts the block for up to the group's
   reward minutes (default 5, for at most the group's rewarded games per day,
   default 5), then it returns. The Practice page offers Multiplication,
-  Flags, Capitals and Mixed. A game has three rounds of ten questions, each
+  Flags, Capitals and Mixed. A game has three rounds of six questions, each
   round harder and every question with a clock. A right first answer gives 50
   points and up to 50 for speed; 40, 50, 60, 70 and 85% of the points give
   one to five stars, and each star is a fifth of the reward. This is the only

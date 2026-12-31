@@ -11,8 +11,8 @@ describe("answerSession", () => {
   });
 
   it("calls out a star when the score reaches it", () => {
-    const from = startSession({ ...round, score: 1150 }, 0);
-    const s = answer(answerResult({ round: { ...round, seq: 2, prompt: "4 × 9", score: 1230 } }), from);
+    const from = startSession({ ...round, score: 690 }, 0);
+    const s = answer(answerResult({ round: { ...round, seq: 2, prompt: "4 × 9", score: 770 } }), from);
     expect(s).toMatchObject({ last: { callout: { text: "Star 1!", kind: "star" } } });
     expect(announcement(s)).toBe("Right! 80 points. Star 1! Next: 4 × 9");
   });
@@ -40,19 +40,19 @@ describe("answerSession", () => {
   });
 
   it("says that a missed last question is asked again at once", () => {
-    const last = { ...round, stage: 3, stage_correct: 9, seq: 30 };
-    const s = answer(wrongResult({ round: { ...last, seq: 31, limit_ms: null } }), startSession(last, 0)) as PlaySession;
+    const last = { ...round, stage: 3, stage_correct: 5, seq: 18 };
+    const s = answer(wrongResult({ round: { ...last, seq: 19, limit_ms: null } }), startSession(last, 0)) as PlaySession;
     expect(isLast(s.round)).toBe(true);
     expect(isReturning(s.round)).toBe(true);
     expect(announcement(s)).toBe("Not quite. 7 × 8 = 56. Here it is again, without a clock. Last question: 7 × 8");
   });
 
   it("stops for a break when the next round begins, and leaves the break out of the time", () => {
-    const from = { ...startSession({ ...round, score: 700, wrong: 1, stage_correct: 9 }, 0), stageStart: { score: 0, wrong: 0 } };
-    const s = answer(answerResult({ round: { ...round, stage: 2, seq: 12, score: 790, wrong: 1 } }), from) as BreakSession;
-    expect(s).toMatchObject({ phase: "break", cleared: { stage: 1, points: 790, misses: 1 }, run: { combo: 1 }, playedMs: 5000 });
+    const from = { ...startSession({ ...round, score: 450, wrong: 1, stage_correct: 5 }, 0), stageStart: { score: 0, wrong: 0 } };
+    const s = answer(answerResult({ round: { ...round, stage: 2, seq: 8, score: 540, wrong: 1 } }), from) as BreakSession;
+    expect(s).toMatchObject({ phase: "break", cleared: { stage: 1, points: 540, misses: 1 }, run: { combo: 1 }, playedMs: 5000 });
     const on = goOn(s, 65_000);
-    expect(on).toMatchObject({ phase: "play", stageStart: { score: 790, wrong: 1 }, run: { combo: 1 }, last: null });
+    expect(on).toMatchObject({ phase: "play", stageStart: { score: 540, wrong: 1 }, run: { combo: 1 }, last: null });
     expect(answer(doneResult(3), on, "56", 70_000)).toMatchObject({ phase: "done", playedMs: 10_000 });
   });
 

@@ -8,7 +8,7 @@ import (
 
 const multiplicationName = "multiplication"
 
-// Multiplication asks a×b, with larger factors in each stage. A fact is the
+// Multiplication asks a×b, with harder products in each stage. A fact is the
 // unordered pair ("3x7"), shown in a random order.
 type Multiplication struct{}
 

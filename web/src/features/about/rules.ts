@@ -18,7 +18,7 @@ export const rawDays = 30;
 /** internal/game/rules.go, Stages: the rounds of a game. */
 export const gameRounds = 3;
 /** internal/game/rules.go, StageSize. */
-export const roundQuestions = 10;
+export const roundQuestions = 6;
 /** internal/game/rules.go, rightPoints and speedPoints. */
 export const questionPoints = { right: 50, speed: 50 };
 /** internal/game/rules.go, starPercents. */

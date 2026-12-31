@@ -584,7 +584,7 @@ func TestGameEndpoints(t *testing.T) {
 	viewer := map[string]string{"Remote-User": "sam"} // not an admin: may still play
 	w, st := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games/multiplication?person=%d&group=1", p.ID), headers: viewer})
 	el := st["eligibility"].(map[string]any)
-	if w.Code != 200 || el["rewardable"] != false || el["reason"] != "shadow" || len(st["mastery"].([]any)) != 132 || st["active"] != nil {
+	if w.Code != 200 || el["rewardable"] != false || el["reason"] != "shadow" || len(st["mastery"].([]any)) != 77 || st["active"] != nil {
 		t.Fatalf("status = %d %v", w.Code, st)
 	}
 	w, round := do(t, h, req{method: "POST", path: "/api/games/multiplication/rounds", body: fmt.Sprintf(`{"person_id":%d,"group_id":1}`, p.ID), headers: viewer})
@@ -739,8 +739,8 @@ func TestClockAndScore(t *testing.T) {
 	}
 	_, round := do(t, h, req{method: "POST", path: "/api/games/multiplication/rounds", body: body})
 	has(round, map[string]any{
-		"stage": 1.0, "stages": 3.0, "stage_total": 10.0, "stage_correct": 0.0, "total": 30.0,
-		"limit_ms": 8000.0, "full_speed_ms": 5000.0, "remaining_ms": nil, "score": 0.0, "max_score": 3000.0,
+		"stage": 1.0, "stages": 3.0, "stage_total": 6.0, "stage_correct": 0.0, "total": 18.0,
+		"limit_ms": 8000.0, "full_speed_ms": 5000.0, "remaining_ms": nil, "score": 0.0, "max_score": 1800.0,
 	})
 	base := "/api/games/rounds/" + round["id"].(string)
 	for range 2 {
@@ -782,11 +782,11 @@ func TestClockAndScore(t *testing.T) {
 	if !returned {
 		t.Fatal("the missed question did not come back")
 	}
-	has(res["result"].(map[string]any), map[string]any{"score": 2900.0, "max_score": 3000.0, "stars": 5.0, "max_stars": 5.0, "earned_seconds": 0.0})
-	has(res["round"].(map[string]any), map[string]any{"status": "won", "stage": 3.0, "limit_ms": nil, "full_speed_ms": nil, "remaining_ms": nil, "score": 2900.0})
+	has(res["result"].(map[string]any), map[string]any{"score": 1700.0, "max_score": 1800.0, "stars": 5.0, "max_stars": 5.0, "earned_seconds": 0.0})
+	has(res["round"].(map[string]any), map[string]any{"status": "won", "stage": 3.0, "limit_ms": nil, "full_speed_ms": nil, "remaining_ms": nil, "score": 1700.0})
 
 	_, flags := do(t, h, req{method: "POST", path: "/api/games/flags/rounds", body: body})
-	has(flags, map[string]any{"limit_ms": 6000.0, "full_speed_ms": 0.0})
+	has(flags, map[string]any{"limit_ms": 7000.0, "full_speed_ms": 0.0})
 	_, ov := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games?person=%d&group=1", p.ID)})
 	steps := ov["eligibility"].(map[string]any)["stars"].([]any)
 	if len(steps) != 5 {

@@ -38,8 +38,8 @@ func (f *gameFixture) playFor(t *testing.T, id string, right int) AnswerResult {
 }
 
 func TestTheStarsDecideTheLengthOfTheBreak(t *testing.T) {
-	// 12 of 30 are 40%, 15 are 50%, 18 are 60%, 21 are 70%, 26 are 87%.
-	for stars, right := range []int{11, 12, 15, 18, 21, 26} {
+	// 8 of 18 are 44%, 9 are 50%, 11 are 61%, 13 are 72%, 16 are 89%.
+	for stars, right := range []int{7, 8, 9, 11, 13, 16} {
 		for _, reward := range []int{5, 3} {
 			t.Run(fmt.Sprintf("%d stars of %d minutes", stars, reward), func(t *testing.T) {
 				t.Parallel()
@@ -51,7 +51,7 @@ func TestTheStarsDecideTheLengthOfTheBreak(t *testing.T) {
 				}
 				res := f.playFor(t, f.start(t, groupPtr(f.reddit.ID)).ID, right)
 				want := time.Duration(reward*stars) * time.Minute / 5
-				if res.Result == nil || *res.Result != (RoundResult{Score: right * 100, MaxScore: 3000, Stars: stars, Earned: want}) {
+				if res.Result == nil || *res.Result != (RoundResult{Score: right * 100, MaxScore: 1800, Stars: stars, Earned: want}) {
 					t.Fatalf("result = %+v, want %d stars and %v", res.Result, stars, want)
 				}
 				grants, err := f.s.Grants(ctx, f.now)
@@ -79,8 +79,8 @@ func TestTheStarsDecideTheLengthOfTheBreak(t *testing.T) {
 
 func TestAPracticeRoundHasStarsButNoBreak(t *testing.T) {
 	f := newGameFixture(t)
-	res := f.playFor(t, f.start(t, nil).ID, 30)
-	if *res.Result != (RoundResult{Score: 3000, MaxScore: 3000, Stars: 5}) || res.Grant != nil || res.NoReward != "" {
+	res := f.playFor(t, f.start(t, nil).ID, game.RoundSize)
+	if *res.Result != (RoundResult{Score: 1800, MaxScore: 1800, Stars: 5}) || res.Grant != nil || res.NoReward != "" {
 		t.Fatalf("result %+v, grant %+v, reason %q", res.Result, res.Grant, res.NoReward)
 	}
 }
@@ -89,7 +89,7 @@ func TestAPracticeRoundHasStarsButNoBreak(t *testing.T) {
 func TestTheEarnedTimeStopsAtTheBlockEnd(t *testing.T) {
 	f := newGameFixture(t)
 	f.now = time.Date(2026, 12, 22, 2, 58, 30, 0, time.UTC) // the block ends at 03:00
-	res := f.playFor(t, f.start(t, groupPtr(f.reddit.ID)).ID, 30)
+	res := f.playFor(t, f.start(t, groupPtr(f.reddit.ID)).ID, game.RoundSize)
 	if res.Result.Stars != 5 || res.Result.Earned != 90*time.Second {
 		t.Fatalf("result = %+v", res.Result)
 	}
@@ -120,37 +120,37 @@ func TestTheClockStartsWhenTheQuestionIsOnScreen(t *testing.T) {
 	f := newGameFixture(t)
 	ctx := context.Background()
 	v := f.startGame(t, "flags", nil)
-	if v.Clock == nil || v.Clock.Limit != 6*time.Second || v.Remaining != nil || v.Stage != 1 || v.StageTotal != 10 || v.Total != 30 || v.MaxScore != 3000 {
+	if v.Clock == nil || v.Clock.Limit != 7*time.Second || v.Remaining != nil || v.Stage != 1 || v.StageTotal != 6 || v.Total != 18 || v.MaxScore != 1800 {
 		t.Fatalf("round = %+v", v)
 	}
 	// Ten seconds pass before the question is on screen.
 	f.now = f.now.Add(10 * time.Second)
 	v, err := f.g.StartClock(ctx, v.ID, 1)
-	if err != nil || v.Remaining == nil || *v.Remaining != 6*time.Second {
+	if err != nil || v.Remaining == nil || *v.Remaining != 7*time.Second {
 		t.Fatalf("started: %+v %v", v.Remaining, err)
 	}
 	f.now = f.now.Add(3 * time.Second)
-	if v, err = f.g.StartClock(ctx, v.ID, 1); err != nil || *v.Remaining != 3*time.Second {
+	if v, err = f.g.StartClock(ctx, v.ID, 1); err != nil || *v.Remaining != 4*time.Second {
 		t.Fatalf("a second report: %+v %v", v.Remaining, err)
 	}
 	if _, err := f.g.StartClock(ctx, v.ID, 2); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("a report for another question: %v", err)
 	}
 	// Opened again, the round shows the running clock.
-	if again := f.startGame(t, "flags", nil); again.ID != v.ID || *again.Remaining != 3*time.Second {
+	if again := f.startGame(t, "flags", nil); again.ID != v.ID || *again.Remaining != 4*time.Second {
 		t.Fatalf("resumed: %+v", again)
 	}
 	_, it := f.question(t, v.ID)
 	res, err := f.g.Answer(ctx, v.ID, Answer{Seq: 1, Text: it.Answer})
-	if err != nil || res.Points != 75 || res.SpeedPoints != 25 || res.Round.Score != 75 || res.Round.Remaining != nil || res.Result != nil {
-		t.Fatalf("answer after 3 of 6 seconds: %+v %v", res, err)
+	if err != nil || res.Points != 78 || res.SpeedPoints != 28 || res.Round.Score != 78 || res.Round.Remaining != nil || res.Result != nil {
+		t.Fatalf("answer after 3 of 7 seconds: %+v %v", res, err)
 	}
 	if rows, _ := f.s.FactStats(ctx, f.person.ID, "flags"); len(rows) != 1 || rows[0].TotalMS != 3000 {
 		t.Fatalf("the statistics count from the report: %+v", rows)
 	}
 
 	// Without a report the time counts from when the question was sent.
-	f.now = f.now.Add(8 * time.Second)
+	f.now = f.now.Add(9 * time.Second)
 	_, it = f.question(t, v.ID)
 	res, err = f.g.Answer(ctx, v.ID, Answer{Seq: 2, Text: it.Answer})
 	if err != nil || res.Correct || !res.TimedOut || res.Points != 0 || res.Expected != it.Answer || res.Round.Retry != 1 {
@@ -214,7 +214,7 @@ func TestRoundsOfEarlierVersionsAreAbandoned(t *testing.T) {
 			},
 			"start": func(f *gameFixture) error {
 				v, err := f.g.Start(ctx, "multiplication", f.person.ID, nil)
-				if v.ID == id || v.Total != 30 {
+				if v.ID == id || v.Total != game.RoundSize {
 					return errors.New("resumed")
 				}
 				return err
@@ -281,7 +281,7 @@ func TestConcurrentStartReportsKeepTheFirst(t *testing.T) {
 		f.now = f.now.Add(2 * time.Second)
 	}
 	got, err := f.g.StartClock(ctx, v.ID, 1)
-	if err != nil || *got.Remaining != 4*time.Second {
+	if err != nil || *got.Remaining != 5*time.Second {
 		t.Fatalf("remaining %+v %v, want the clock of the first report", got.Remaining, err)
 	}
 	r, _ := f.s.GetRound(ctx, v.ID)

@@ -8,7 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- A practice round is now three stages of ten questions of rising
+- Practice games are shorter and their difficulty rises more gently: 18
+  questions instead of 30, little-known countries spread over the last two
+  stages (none in the first), look-alike flags only for flags already known,
+  and no product of two two-digit numbers (132 products became 77). Flags now
+  give 7 seconds and capitals 8 in every stage. A game in progress during the
+  upgrade keeps its questions and can be finished.
+- A practice round is now three stages of six questions of rising
   difficulty, with a time limit for each question. Right and fast first
   answers give points; 40 to 85% of them give one to five stars, each a fifth
   of the group's reward. Below that nothing is earned, and the round does not
