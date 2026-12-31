@@ -216,9 +216,9 @@ describe("PracticePage", () => {
       expect(within(grid).getByLabelText("7 × 8: Learning")).toHaveTextContent("56");
       expect(within(grid).getByLabelText("8 × 7: Learning")).toBeInTheDocument();
       expect(within(grid).getByLabelText("9 × 9: Not asked yet")).toBeInTheDocument();
-      const second = within(screen.getByRole("table", { name: "Round 2: 3 to 9 times 10 to 12" }));
+      const second = within(screen.getByRole("table", { name: "Round 2: 10 to 12 times 3 to 9" }));
       expect(second.getAllByRole("cell")).toHaveLength(21);
-      expect(second.getByLabelText("6 × 11: Good")).toHaveTextContent("66");
+      expect(second.getByLabelText("11 × 6: Good")).toHaveTextContent("66");
       const third = within(screen.getByRole("table", { name: "Round 3: 3 to 6 times 13 to 19" }));
       expect(third.getAllByRole("cell")).toHaveLength(28);
       expect(third.getByLabelText("4 × 19: Learning")).toHaveTextContent("76");
