@@ -11,13 +11,13 @@ export function materialOf(stage: number): Material {
 }
 
 const contents: Record<GameName, readonly string[]> = {
-  multiplication: ["3 × 3 to 12 × 12", "13 to 19 times 3 to 9", "13 to 19 times 13 to 19"],
-  flags: ["Mostly flags everyone has seen", "Mostly less known flags", "Mostly rare flags, next to the ones they look like"],
-  capitals: ["Mostly well-known countries", "Mostly less known countries", "Mostly rarely known countries"],
-  mixed: ["Small products and well-known countries", "Larger products and less known countries", "The hardest products, flags and capitals"],
+  multiplication: ["3 to 9 times 3 to 9", "3 to 9 times 10 to 12", "3 to 6 times 13 to 19"],
+  flags: ["Mostly flags everyone has seen", "Familiar flags with a rare one among them", "Familiar and rare flags, with look-alikes of those you know"],
+  capitals: ["Mostly well-known countries", "Familiar countries with a rare one among them", "Familiar and rarely known countries"],
+  mixed: ["Small products and familiar countries", "Products up to 12 and at most one rare country", "Products up to 19 and at most two rare countries"],
 };
 
-/** What a round asks, for example "13 to 19 times 3 to 9". */
+/** What a round asks, for example "3 to 9 times 10 to 12". */
 export function stageContents(game: GameName, stage: number): string {
   return contents[game][stage - 1] ?? "";
 }

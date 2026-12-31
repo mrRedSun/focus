@@ -23,14 +23,14 @@ const status = (over: Partial<GamesOverview["eligibility"]> = {}, active: Round 
     ...over,
   },
   active,
-  games: [progress("multiplication", 132, 30), progress("flags", 195, 4), progress("capitals", 192, 0), progress("mixed", 519, 34)],
+  games: [progress("multiplication", 77, 30), progress("flags", 195, 4), progress("capitals", 192, 0), progress("mixed", 464, 34)],
 });
 
 const product = (fact: string, level: MasteryCell["level"], attempts: number, wrong: number): MasteryCell => ({ fact, level, attempts, wrong, avg_ms: 5000, label: fact, answer: "", region: "" });
 const country = (label: string, answer: string, region: string, level: MasteryCell["level"]): MasteryCell => ({ fact: label, label, answer, region, level, attempts: 2, wrong: 1, avg_ms: 3000 });
 
 const mastery: Record<string, MasteryCell[]> = {
-  multiplication: [product("7x8", "learning", 3, 2), product("3x3", "mastered", 4, 0), product("6x14", "good", 2, 0), product("13x19", "learning", 1, 1)],
+  multiplication: [product("7x8", "learning", 3, 2), product("3x3", "mastered", 4, 0), product("6x11", "good", 2, 0), product("4x19", "learning", 1, 1)],
   flags: [country("Togo", "Togo", "Africa", "mastered"), country("Chad", "Chad", "Africa", "new"), country("Peru", "Peru", "Americas", "good")],
   capitals: [country("Togo", "Lomé", "Africa", "mastered")],
 };
@@ -192,7 +192,7 @@ describe("PracticePage", () => {
       expect(screen.getByRole("region", { name: "Africa" })).toHaveTextContent("1 of 2 mastered");
       await userEvent.click(screen.getByRole("radio", { name: "Mixed" }));
       const summary = screen.getByRole("region", { name: "Your three games" });
-      expect(summary).toHaveTextContent(/Multiplication30 of 132 mastered.*Flags4 of 195 mastered.*Capitals0 of 192 mastered/);
+      expect(summary).toHaveTextContent(/Multiplication30 of 77 mastered.*Flags4 of 195 mastered.*Capitals0 of 192 mastered/);
     });
 
     it("says when a game is practice only", async () => {
@@ -205,15 +205,17 @@ describe("PracticePage", () => {
     it("shows the times tables with their answers between games only", async () => {
       mockGame();
       renderPage();
-      const grid = await screen.findByRole("table", { name: "Round 1: 3 to 12" });
-      expect(within(grid).getAllByRole("cell")).toHaveLength(100);
+      const grid = await screen.findByRole("table", { name: "Round 1: 3 to 9" });
+      expect(within(grid).getAllByRole("cell")).toHaveLength(49);
       expect(within(grid).getByLabelText("7 × 8: Learning")).toHaveTextContent("56");
       expect(within(grid).getByLabelText("8 × 7: Learning")).toBeInTheDocument();
-      expect(within(grid).getByLabelText("12 × 12: Not asked yet")).toBeInTheDocument();
-      const second = within(screen.getByRole("table", { name: "Round 2: 3 to 9 times 13 to 19" }));
-      expect(second.getByLabelText("6 × 14: Good")).toHaveTextContent("84");
-      const third = within(screen.getByRole("table", { name: "Round 3: 13 to 19" }));
-      expect(third.getByLabelText("19 × 13: Learning")).toHaveTextContent("247");
+      expect(within(grid).getByLabelText("9 × 9: Not asked yet")).toBeInTheDocument();
+      const second = within(screen.getByRole("table", { name: "Round 2: 3 to 9 times 10 to 12" }));
+      expect(second.getAllByRole("cell")).toHaveLength(21);
+      expect(second.getByLabelText("6 × 11: Good")).toHaveTextContent("66");
+      const third = within(screen.getByRole("table", { name: "Round 3: 3 to 6 times 13 to 19" }));
+      expect(third.getAllByRole("cell")).toHaveLength(28);
+      expect(third.getByLabelText("4 × 19: Learning")).toHaveTextContent("76");
       await start();
       expect(screen.queryByRole("table")).not.toBeInTheDocument();
     });
@@ -241,7 +243,7 @@ describe("PracticePage", () => {
       ]);
       expect(screen.getByRole("progressbar", { name: "Walls broken in this round" })).toHaveAttribute("aria-valuenow", "2");
       expect(screen.getByRole("progressbar", { name: "Score on the way to five stars" })).toHaveAttribute("aria-valuetext", "180 points, 0 stars");
-      expect(screen.getByText("1020 to star 1: +1 min")).toBeInTheDocument();
+      expect(screen.getByText("540 to star 1: +1 min")).toBeInTheDocument();
     });
 
     it("shows the right answer after a mistake, and keeps what is typed meanwhile", async () => {
@@ -479,7 +481,7 @@ describe("PracticePage", () => {
   });
 
   describe("a game in progress", () => {
-    const waiting = { ...flagRound, seq: 14, stage: 2, stage_correct: 3, correct: 13, score: 940 };
+    const waiting = { ...flagRound, seq: 10, stage: 2, stage_correct: 3, correct: 9, score: 640 };
 
     it("goes on where it was", async () => {
       const api = mockGame({ status: status({}, waiting) });
@@ -496,7 +498,7 @@ describe("PracticePage", () => {
       renderPage();
       await userEvent.click(await screen.findByRole("radio", { name: "Multiplication" }));
       const go = screen.getByRole("button", { name: "Start the game" });
-      expect(go).toHaveAccessibleDescription("Starting Multiplication ends your Flags game with 940 points.");
+      expect(go).toHaveAccessibleDescription("Starting Multiplication ends your Flags game with 640 points.");
       await userEvent.click(go);
       expect(await screen.findByLabelText("Answer to 7 × 8")).toBeInTheDocument();
       expect(api.calls.some((c) => c.path === "/api/games/multiplication/rounds")).toBe(true);
@@ -521,17 +523,17 @@ describe("PracticePage", () => {
 
   describe("rounds", () => {
     it("stops between two rounds until the player goes on", async () => {
-      const second = { ...round, seq: 11, prompt: "14 × 6", stage: 2, correct: 10, score: 830, limit_ms: 12_000 };
-      const api = mockGame({ first: { ...round, seq: 10, stage_correct: 9, correct: 9, score: 750 }, answers: [answerResult({ round: second })] });
+      const second = { ...round, seq: 7, prompt: "11 × 6", stage: 2, correct: 6, score: 530, limit_ms: 10_000 };
+      const api = mockGame({ first: { ...round, seq: 6, stage_correct: 5, correct: 5, score: 450 }, answers: [answerResult({ round: second })] });
       renderPage();
       await start();
       await userEvent.keyboard("56{Enter}");
       const next = await screen.findByRole("button", { name: "Start round 2" });
       expect(next).toHaveFocus();
-      expect(next).toHaveAccessibleDescription(/Round 1 cleared\. \+80 points\. Not one miss\..*concrete walls\. 13 to 19 times 3 to 9\. 12 seconds a wall\./);
-      expect(api.calls.some((c) => c.path.endsWith("/questions/11/start"))).toBe(false);
+      expect(next).toHaveAccessibleDescription(/Round 1 cleared\. \+80 points\. Not one miss\..*concrete walls\. 3 to 9 times 10 to 12\. 10 seconds a wall\./);
+      expect(api.calls.some((c) => c.path.endsWith("/questions/7/start"))).toBe(false);
       await userEvent.click(next);
-      expect(await screen.findByLabelText("Answer to 14 × 6")).toHaveFocus();
+      expect(await screen.findByLabelText("Answer to 11 × 6")).toHaveFocus();
       expect(screen.getByText("Round 2 of 3")).toBeInTheDocument();
     });
 
@@ -545,7 +547,7 @@ describe("PracticePage", () => {
   });
 
   describe("result", () => {
-    const last = { ...round, stage: 3, stage_correct: 9, seq: 32, correct: 29 };
+    const last = { ...round, stage: 3, stage_correct: 5, seq: 20, correct: 17 };
     const finish = async (res: AnswerResult, first = last) => {
       mockGame({ first, answers: [res] });
       renderPage();
@@ -556,8 +558,8 @@ describe("PracticePage", () => {
     };
 
     it.each([
-      [3, "Great escape. 1950 points, 3 of 5 stars. You earned 3 min. The block is lifted until", "150 points short of star 4."],
-      [5, "Total demolition. 2700 points, 5 of 5 stars. You earned 5 min. The block is lifted until", null],
+      [3, "Great escape. 1170 points, 3 of 5 stars. You earned 3 min. The block is lifted until", "90 points short of star 4."],
+      [5, "Total demolition. 1620 points, 5 of 5 stars. You earned 5 min. The block is lifted until", null],
     ])("turns %i stars into minutes", async (stars, heading, missing) => {
       expect(await finish(doneResult(stars))).toContain(heading);
       if (missing) expect(screen.getByText(missing)).toBeInTheDocument();
@@ -567,8 +569,8 @@ describe("PracticePage", () => {
     });
 
     it("is kind about no stars and says what was missing", async () => {
-      expect(await finish(doneResult(0))).toBe("The wall held. 900 points, 0 of 5 stars. No minutes this time, and no rewarded game used up.");
-      expect(screen.getByText(/Only 300 points short of the first star/)).toBeInTheDocument();
+      expect(await finish(doneResult(0))).toBe("The wall held. 540 points, 0 of 5 stars. No minutes this time, and no rewarded game used up.");
+      expect(screen.getByText(/Only 180 points short of the first star/)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Play again" })).toBeInTheDocument();
     });
 

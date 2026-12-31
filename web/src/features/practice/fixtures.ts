@@ -14,19 +14,19 @@ export const round: Round = {
   options: [],
   image: null,
   correct: 0,
-  total: 30,
+  total: 18,
   answered: 0,
   wrong: 0,
   retry: 0,
   stage: 1,
   stages: 3,
-  stage_total: 10,
+  stage_total: 6,
   stage_correct: 0,
   limit_ms: 8000,
   full_speed_ms: 5000,
   remaining_ms: null,
   score: 0,
-  max_score: 3000,
+  max_score: 1800,
   expires_at: "2026-12-21T20:15:00Z",
 };
 
@@ -43,7 +43,7 @@ export const flagRound: Round = {
   prompt: "Which country's flag is this?",
   options: ["Mali", "Chad", "Peru", "Fiji"],
   image: flagAddress(1),
-  limit_ms: 6000,
+  limit_ms: 7000,
   full_speed_ms: 0,
 };
 
@@ -82,11 +82,11 @@ export function wrongResult(over: Partial<AnswerResult> = {}): AnswerResult {
 
 /** The last answer of a game that ends with this many stars. */
 export function doneResult(stars: number, over: Partial<AnswerResult> = {}): AnswerResult {
-  const score = [900, 1300, 1600, 1950, 2300, 2700][stars] ?? 0;
+  const score = [540, 780, 960, 1170, 1380, 1620][stars] ?? 0;
   return answerResult({
     won: true,
-    result: { score, max_score: 3000, stars, max_stars: 5, earned_seconds: stars * 60 },
-    round: { ...round, status: "won", seq: 33, question_game: "", kind: "", prompt: "", options: [], image: null, correct: 30, stage: 3, stage_correct: 10, answered: 32, wrong: 2, limit_ms: null, full_speed_ms: null, score },
+    result: { score, max_score: 1800, stars, max_stars: 5, earned_seconds: stars * 60 },
+    round: { ...round, status: "won", seq: 21, question_game: "", kind: "", prompt: "", options: [], image: null, correct: 18, stage: 3, stage_correct: 6, answered: 20, wrong: 2, limit_ms: null, full_speed_ms: null, score },
     grant: stars === 0 ? null : { start: "2026-12-21T20:00:00Z", until: `2026-12-21T20:0${String(stars)}:00Z` },
     no_reward: stars === 0 ? "low_score" : "",
     ...over,

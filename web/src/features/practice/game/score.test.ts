@@ -8,8 +8,8 @@ describe("worth", () => {
   });
 
   it("stays full for the first seconds and then falls evenly to the limit", () => {
-    const clock = { limitMs: 25_000, fullSpeedMs: 5000 };
-    expect([25_000, 20_000, 10_000, 0].map((left) => worth(clock, left))).toEqual([100, 100, 75, 50]);
+    const clock = { limitMs: 12_000, fullSpeedMs: 5000 };
+    expect([12_000, 7000, 3500, 0].map((left) => worth(clock, left))).toEqual([100, 100, 75, 50]);
   });
 });
 
@@ -22,19 +22,19 @@ describe("isQuick", () => {
 
 describe("tension", () => {
   it("only rises in the last stretch, which is shorter for a short clock", () => {
-    expect(dangerMs(25_000)).toBe(3000);
+    expect(dangerMs(12_000)).toBe(3000);
     expect(dangerMs(5000)).toBe(2000);
-    expect([25_000, 3000, 1500, 0].map((left) => tension(25_000, left))).toEqual([0, 0, 0.5, 1]);
+    expect([12_000, 3000, 1500, 0].map((left) => tension(12_000, left))).toEqual([0, 0, 0.5, 1]);
   });
 });
 
 describe("starProgress", () => {
   it("counts the stars reached and what the next one takes", () => {
-    expect(starProgress(0, 3000, starSteps)).toEqual({ earned: 0, next: { star: 1, missing: 1200, extraSeconds: 60 } });
-    expect(starProgress(1199, 3000, starSteps).earned).toBe(0);
-    expect(starProgress(1200, 3000, starSteps)).toEqual({ earned: 1, next: { star: 2, missing: 300, extraSeconds: 60 } });
-    expect(starProgress(2100, 3000, starSteps)).toEqual({ earned: 4, next: { star: 5, missing: 450, extraSeconds: 60 } });
-    expect(starProgress(2550, 3000, starSteps)).toEqual({ earned: 5, next: null });
+    expect(starProgress(0, 1800, starSteps)).toEqual({ earned: 0, next: { star: 1, missing: 720, extraSeconds: 60 } });
+    expect(starProgress(719, 1800, starSteps).earned).toBe(0);
+    expect(starProgress(720, 1800, starSteps)).toEqual({ earned: 1, next: { star: 2, missing: 180, extraSeconds: 60 } });
+    expect(starProgress(1260, 1800, starSteps)).toEqual({ earned: 4, next: { star: 5, missing: 270, extraSeconds: 60 } });
+    expect(starProgress(1530, 1800, starSteps)).toEqual({ earned: 5, next: null });
   });
 });
 
