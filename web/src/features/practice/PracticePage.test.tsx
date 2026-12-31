@@ -173,6 +173,12 @@ describe("PracticePage", () => {
       expect(await screen.findByRole("radio", { name: "Flags" })).toBeChecked();
     });
 
+    it("says how long a game is", async () => {
+      mockGame();
+      renderPage();
+      expect(await screen.findByText(/Three rounds of six walls\./)).toBeInTheDocument();
+    });
+
     it("starts the chosen game with Enter", async () => {
       const api = mockGame({ first: flagRound });
       renderPage("/practice?group=1&game=flags");

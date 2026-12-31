@@ -108,7 +108,7 @@ export function StartScreen({ overview, chosen, waiting, notice, error, starting
         )}
         <p>
           {e.rewardable ? "" : `${noReward(e.reason, e)} `}
-          Three rounds of ten walls. Every wall has a clock: smash it early and it pays more.
+          Three rounds of six walls. Every wall has a clock: smash it early and it pays more.
           {e.rewardable && e.max_rounds > 0 ? ` ${String(e.rounds_today)} of ${String(e.max_rounds)} rewarded games used today.` : ""}
         </p>
       </div>
