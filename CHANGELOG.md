@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Minutes won in a practice game are added to the day's allowance and are
+  used up only by counted minutes. They no longer run out on a clock, and
+  several wins add up until the daily reset. The Today page shows, for
+  example, "30 min of 34 min, 4 earned". Minutes counted during a block do not
+  use up a later win. Wins of the day of the upgrade count, so unused ones
+  come back. A star's part of the reward is rounded up to whole minutes.
+  API: `quota` has `earned_min`, `allowance_min` and `limit_used`; the
+  enforcement status `excepted`, `exception` and the `grant` of an answer are
+  gone, and rewards are in minutes. Migration 0011 rebuilds the `grants`
+  table, so rolling back to an earlier build needs the database backup taken
+  before the upgrade.
 - Practice games are shorter and their difficulty rises more gently: 18
   questions instead of 30, little-known countries spread over the last two
   stages (none in the first), look-alike flags only for flags already known,

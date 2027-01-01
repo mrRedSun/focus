@@ -92,12 +92,12 @@ type Group struct {
 	Quota     Quota
 	// Mode says whether blocks are enforced; zero means shadow.
 	Mode EnforcementMode
-	// Reward is what a won practice round earns during a block.
+	// Reward is what a won practice round earns once the limit is used.
 	Reward Reward
 }
 
-// Reward is what a won practice round earns: the block lifts for Minutes,
-// for at most Rounds rounds per quota day (0 = no limit).
+// Reward is what a won practice round adds to the allowance, at most
+// Minutes, for at most Rounds rounds per quota day (0 = no limit).
 type Reward struct {
 	Minutes int
 	Rounds  int

@@ -17,6 +17,8 @@ mode until the owner switches it to enforce.
     (default 04:00); once used up, the group stays blocked until the reset.
   - **rolling**: N minutes within any rolling window W; once used up, the
     group is blocked for a fixed duration B.
+- A won practice game increases the day's allowance and is spent like
+  regular time that day; it does not start a timer (2027-01-01).
 - Websites are organised in **groups**. Each group has its own limit and
   model. The first groups are "Reddit" and "YouTube".
 - **YouTube Music and background audio do not count.** Watching YouTube on
@@ -278,7 +280,7 @@ cron job).
   unblocked).
 - No DNS blocking. A device whose DNS focus cannot see (a VPN) is reached
   only by addresses, and an AdGuard refresh reloads every filter list, which
-  the few-minute breaks of phase 3 would trigger again and again.
+  every win and every return of a block would trigger again.
 
 ### Router side
 
@@ -362,13 +364,13 @@ end
 ### Server side
 
 - `enforce.Build` (pure, table-tested with an injected clock) turns groups,
-  quota states, assigned devices, exceptions and blockable addresses into
-  the elements and a per-(person, group) block: `blocking`, `excepted`,
+  quota states, assigned devices and blockable addresses into
+  the elements and a per-(person, group) block: `blocking`,
   `no_addresses`, `no_devices` or `truncated` (the router's 4096 limit), and
   the next moment the plan changes by itself.
 - `enforce.Runner` syncs after every successful poll (the collector kicks
-  it), on every change (quota reached, break earned, device assigned,
-  unassigned or ignored, group edited), when an exception or block ends (a timer), and
+  it), on every change (quota reached, minutes earned, device assigned,
+  unassigned or ignored, group edited), when a block ends (a timer), and
   at least every poll interval. It applies while any element is planned
   (which refreshes the lifetimes) and once more to clear what an earlier
   apply left (also across restarts: the stored status keeps the element
@@ -383,14 +385,17 @@ end
   otherwise it is pending, failed (with the error) or unavailable. A
   confirmed count different from the plan's is a failure. Confirmed blocks
   are stored in `enforced_blocks` (first and last confirmation), apart from
-  `would_be_blocks`; History shows both.
+  `would_be_blocks`; History shows both. A confirmed block that a later
+  successful apply no longer contains ends then, and blocking again the same
+  day is a new one.
 - **Admins.** The limited person may use the dashboard too, so changes
   (people, devices, groups and their mode) can be limited to
   `proxy.admin_users`; others can only look. Empty keeps the phase 1
   behaviour (everyone may change everything) and logs a warning.
 - **How a block ends.** At the quota's own end (the next reset for daily
-  quotas, the end of the block for rolling ones); for a few minutes with an
-  earned break (below), the only way to lift a block from the Today page;
+  quotas, the end of the block for rolling ones); with earned minutes
+  (below) until they are used, the only way to lift a block from the Today
+  page;
   when the group is switched to shadow; or when the server has been down for
   three poll intervals and the elements expire on the router. Changes to a
   group's quota or a person's devices are evaluated again at once, so they
@@ -400,9 +405,7 @@ end
 - Timing: a block is applied about a second after the poll whose recompute
   reaches the limit (usage itself reaches the server with AdGuard's batched
   query log, so a block can start a few minutes after the limit). A group
-  switched to shadow is applied about a second after the request. A re-block
-  after an exception ends within about a second of its end (timer, then one
-  SSH session).
+  switched to shadow is applied about a second after the request.
 
 ### Earning minutes (practice games)
 
@@ -518,28 +521,42 @@ end
   way to a round that can earn minutes: starting one ends the old round
   (abandoned) and the page does not offer to resume it. A rewarded round for
   the same group is always resumed, never replaced.
-- Reward: a finished round that started while the group was enforced and
-  blocked (and below the group's rewarded rounds per quota day) lifts the
-  block for all the person's devices for the stars' part of the group's
-  reward minutes (default 5) of wall-clock time: a `grants` row, an exception to
-  the block, not a higher limit (usage can already be far beyond it).
-  Eligibility is checked again at the win, and the daily cap inside the
-  answer's transaction. A break never passes the block's end (the reset).
-  A new break starts at the end of the person's breaks already earned for
-  the group, running or queued, so quick wins give back-to-back breaks; once
-  those reach the block's end, a round is practice and says so before it
-  starts. The planner merges back-to-back exceptions into one, so the router
-  is not re-blocked between them and the card counts down to the last end. Usage during a
-  break is recorded as usual and shown as "in earned breaks".
+- Reward: a finished round that started while the group was enforced and its
+  limit used (and below the group's rewarded rounds per quota day) adds the
+  stars' part of the group's reward minutes (default 5) to the person's
+  allowance: a `grants` row with the whole minutes, rounded up because only
+  whole minutes are charged. Eligibility is checked again at the win, and the
+  daily cap inside the answer's transaction. More can be won while earned
+  minutes are left.
+- **Allowance.** `quota.Evaluate` is the only place that knows the rule, for
+  blocking, the recorded blocks and the dashboard: allowance = limit + minutes
+  earned in the quota period, and the group is blocked once the charged
+  minutes reach it. Wins add up, in any order. A grant has no start and no
+  end: nothing is used up while nobody uses the group.
+  - *Daily:* the period runs from reset to reset, and a win counts for the
+    one it was won in, also in the last minute. Nothing is carried over.
+  - *Rolling:* a win ends the running block, the window goes on as it was
+    before the block, and the limit is higher by the win's minutes for
+    `window_min` after it.
+  - *Minutes charged during a block* (the block reaches the router late, or
+    an address is not blockable) are forgiven by the win that ends the block:
+    the used minutes go back to the allowance they had reached. Otherwise they
+    would eat the earned minutes, and a small win could fail to lift the
+    block. They stay in the minutes charged today.
+- A win ends the recorded would-be block at its minute, and a second block can
+  start later the same day. So a recompute rewrites the blocks of the whole
+  current quota period (for a rolling quota, of one block length), not only
+  those of the last hour; the win itself triggers one. Blocks of earlier days
+  change only with a replay, which applies today's rule.
+- Migration 0011 turned the former breaks (`start`, `until`) into minutes.
+  The old times stay in `old_start` and `old_until`; nothing reads them.
 - Per-group settings: `reward minutes` (1 to 30, default 5) and `rewarded
   rounds per day` (0 = no limit, default 5; counted per quota day, or per
   local day for rolling quotas). Practice without a block or past the cap
   is allowed and the page says before the start that it earns nothing.
-- Timing: the break starts about a second after the winning answer (a kick,
-  then one apply that removes the person's elements). It ends on time: the
-  runner's timer fires at the grant's end and re-applies, about a second
-  later. If the server is down at that moment the block stays lifted
-  until it is back (fail open).
+- Timing: the block is lifted about a second after the winning answer (a
+  kick, then one apply that removes the person's elements). It returns after
+  the poll that charges the last earned minute, like any other block.
 - Games sit behind `game.Game` (facts, weighted question choice); the round
   rules (`game.Round`) are shared. A question carries its own game, kind
   (`number` or `choice`), answer text, options, stage and clock. A stored
@@ -712,7 +729,7 @@ name, so it no longer keeps that name from matching.
    accounting, quotas evaluated but not enforced, dashboard, device claim.
 2. Calibration week with Screen Time comparison; tune catalogue/thresholds.
 3. Enforcement: router `apply` (nft only), per-group shadow or enforce,
-   earned breaks; warnings later.
+   earned minutes; warnings later.
 
 ## Decisions made during phase 1
 
@@ -767,7 +784,8 @@ Choices the design left open, taken while building shadow mode.
   exempt-marker lookups are stored as per-minute flags; with
   `audio_max_bytes_per_min` at 0 (Reddit) nothing is ever exempt.
 - **Recompute.** Every poll re-derives the last 60 minutes (device
-  outcomes, charged minutes, would-be blocks). Replay uses the same code for
+  outcomes, charged minutes) and the would-be blocks of the current quota
+  period. Replay uses the same code for
   any range of up to 31 days, with current group settings and device owners.
 - **Quota history.** Daily quotas replay from the start of the quota day;
   rolling quotas replay from max(24 h, window + block) before the range, so
