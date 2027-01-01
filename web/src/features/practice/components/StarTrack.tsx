@@ -1,6 +1,7 @@
 import type { Ref } from "react";
+import { formatMinutes } from "@/lib/format";
 import type { StarStep } from "../api";
-import { breakLength, starProgress } from "../game/score";
+import { starProgress } from "../game/score";
 import { BlockText } from "./BlockText";
 import { Star } from "./Star";
 
@@ -8,7 +9,7 @@ interface Props {
   score: number;
   maxScore: number;
   steps: readonly StarStep[];
-  /** Whether stars are worth break time in this game. */
+  /** Whether stars are worth minutes in this game. */
   rewarded: boolean;
   scoreRef?: Ref<HTMLDivElement>;
 }
@@ -17,7 +18,7 @@ interface Props {
 export function StarTrack({ score, maxScore, steps, rewarded, scoreRef }: Props) {
   const { earned, next } = starProgress(score, maxScore, steps);
   const goal = next
-    ? `${String(next.missing)} to star ${String(next.star)}${rewarded && next.extraSeconds > 0 ? `: +${breakLength(next.extraSeconds)}` : ""}`
+    ? `${String(next.missing)} to star ${String(next.star)}${rewarded && next.extraMinutes > 0 ? `: +${formatMinutes(next.extraMinutes)}` : ""}`
     : "All stars earned";
   return (
     <div className="ar-score">

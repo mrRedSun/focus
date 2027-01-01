@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { mockApi, renderWithProviders } from "@/test/render";
 import type { Enforcement, GroupToday } from "../types";
 import { GroupTodayCard } from "./GroupTodayCard";
@@ -12,7 +12,6 @@ const blocking: Enforcement = {
   addresses: ["203.0.113.10", "203.0.113.11"],
   applied_addresses: ["203.0.113.10", "203.0.113.11"],
   devices: 2,
-  exception: null,
   last_error: "",
 };
 
@@ -27,6 +26,9 @@ function group(e: Enforcement | null, mode: "shadow" | "enforce" = "enforce"): G
     quota: {
       model: "daily",
       limit_min: 30,
+      earned_min: 0,
+      allowance_min: 30,
+      limit_used: true,
       used_min: 35,
       remaining_min: 0,
       would_block: true,
@@ -37,7 +39,6 @@ function group(e: Enforcement | null, mode: "shadow" | "enforce" = "enforce"): G
     would_be_blocks: [],
     devices: [],
     reward: { minutes: 3, rounds: 5 },
-    earned_min: 0,
   };
 }
 
@@ -86,31 +87,31 @@ describe("GroupTodayCard enforcement", () => {
   it("offers to earn minutes while blocked, and no way to unblock", () => {
     mockApi({});
     renderCard(group(blocking));
-    expect(screen.getByRole("link", { name: "Earn up to 3 minutes" })).toHaveAttribute("href", "/practice?group=1");
+    expect(screen.getByRole("link", { name: "Earn up to 3 min" })).toHaveAttribute("href", "/practice?group=1");
     expect(screen.queryByRole("button", { name: /unblock/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /unblock/i })).not.toBeInTheDocument();
   });
 
-  it("counts down an earned break and shows the earned minutes", () => {
-    vi.useFakeTimers({ now: new Date("2026-12-21T20:00:00Z"), toFake: ["Date", "setInterval", "clearInterval"] });
-    try {
-      mockApi({});
-      renderCard({
-        ...group({ ...blocking, status: "excepted", exception: { kind: "earned", start: "2026-12-21T19:59:00Z", until: "2026-12-21T20:02:41Z" } }),
-        earned_min: 2,
-      });
-      expect(screen.getByRole("timer")).toHaveTextContent("2:41");
-      expect(screen.getByText(/blocked again at/)).toBeInTheDocument();
-      expect(screen.getByText(/2 min in earned breaks/)).toBeInTheDocument();
-      // A break can be extended by another round.
-      expect(screen.getByRole("link", { name: "Earn up to 3 minutes" })).toBeInTheDocument();
-      act(() => {
-        vi.advanceTimersByTime(161_000);
-      });
-      expect(screen.getByRole("timer")).toHaveTextContent("Break over");
-    } finally {
-      vi.useRealTimers();
-    }
+  it("shows earned minutes as part of the allowance, without a clock", () => {
+    mockApi({});
+    const g = group(null);
+    renderCard({
+      ...g,
+      quota: { ...g.quota, used_min: 30, earned_min: 4, allowance_min: 34, remaining_min: 4, would_block: false, blocked_until: null },
+    });
+    expect(screen.getByText(/^of 34 min/)).toHaveTextContent("of 34 min, 4 earned");
+    expect(screen.getByText("4 min left")).toBeInTheDocument();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(screen.queryByText(/block/i)).not.toBeInTheDocument();
+    // Another game can add to them.
+    expect(screen.getByRole("link", { name: "Earn up to 3 min" })).toBeInTheDocument();
+  });
+
+  it("offers no game while the limit is not used", () => {
+    mockApi({});
+    const g = group(null);
+    renderCard({ ...g, quota: { ...g.quota, used_min: 12, remaining_min: 18, limit_used: false, would_block: false, blocked_until: null } });
+    expect(screen.queryByRole("link", { name: /Earn/ })).not.toBeInTheDocument();
   });
 
   it("shadow groups still say would block, with nothing to earn", () => {

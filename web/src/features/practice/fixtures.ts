@@ -57,7 +57,7 @@ export const capitalRound: Round = {
   limit_ms: 8000,
 };
 
-export const starSteps: StarStep[] = [40, 50, 60, 70, 85].map((min_percent, i) => ({ stars: i + 1, min_percent, seconds: (i + 1) * 60 }));
+export const starSteps: StarStep[] = [40, 50, 60, 70, 85].map((min_percent, i) => ({ stars: i + 1, min_percent, minutes: i + 1 }));
 
 export function answerResult(over: Partial<AnswerResult> = {}): AnswerResult {
   return {
@@ -70,7 +70,6 @@ export function answerResult(over: Partial<AnswerResult> = {}): AnswerResult {
     won: false,
     result: null,
     round: { ...round, seq: 2, prompt: "4 × 9", correct: 1, stage_correct: 1, answered: 1, score: 80 },
-    grant: null,
     no_reward: "",
     ...over,
   };
@@ -85,9 +84,8 @@ export function doneResult(stars: number, over: Partial<AnswerResult> = {}): Ans
   const score = [540, 780, 960, 1170, 1380, 1620][stars] ?? 0;
   return answerResult({
     won: true,
-    result: { score, max_score: 1800, stars, max_stars: 5, earned_seconds: stars * 60 },
+    result: { score, max_score: 1800, stars, max_stars: 5, earned_min: stars },
     round: { ...round, status: "won", seq: 21, question_game: "", kind: "", prompt: "", options: [], image: null, correct: 18, stage: 3, stage_correct: 6, answered: 20, wrong: 2, limit_ms: null, full_speed_ms: null, score },
-    grant: stars === 0 ? null : { start: "2026-12-21T20:00:00Z", until: `2026-12-21T20:0${String(stars)}:00Z` },
     no_reward: stars === 0 ? "low_score" : "",
     ...over,
   });

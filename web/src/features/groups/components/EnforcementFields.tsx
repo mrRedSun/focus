@@ -38,7 +38,7 @@ export function EnforcementFields({ form }: { form: UseFormReturn<GroupForm> }) 
         form={form}
         name="reward.minutes"
         label="Most minutes per game"
-        hint="A perfect practice game lifts the block for up to this long. The score decides: each of five stars is a fifth."
+        hint="A perfect practice game adds this much to the allowance of the day. The score decides: each of five stars is a fifth, rounded up to whole minutes."
         error={form.formState.errors.reward?.minutes?.message}
       />
       <NumberField

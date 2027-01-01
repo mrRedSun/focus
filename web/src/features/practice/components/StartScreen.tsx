@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { formatMinutes } from "@/lib/format";
 import type { Eligibility, GameName, GamesOverview, NoRewardReason } from "../api";
 import { useDirector } from "../effects/director-context";
 import { gameInfo } from "../game/games";
@@ -19,8 +20,6 @@ function noReward(reason: NoRewardReason, e: Eligibility): string {
       return `${g} is not blocked right now.`;
     case "cap_reached":
       return `All ${String(e.max_rounds)} rewarded games for today are used.`;
-    case "block_ends":
-      return `The block of ${g} ends before a break would start.`;
     default:
       return "No group is blocked for this game.";
   }
@@ -70,7 +69,7 @@ export function StartScreen({ overview, chosen, waiting, notice, error, starting
         </h1>
         {notice && <p className="ar-notice">{notice}</p>}
         <p className="ar-lead">
-          {e.rewardable ? `Unblock ${e.group_name} for up to ${String(e.reward_min)} minutes` : "Practice only: this game earns no minutes"}
+          {e.rewardable ? `Earn up to ${formatMinutes(e.reward_min)} more of ${e.group_name}` : "Practice only: this game earns no minutes"}
         </p>
       </div>
       <div ref={picker} className="ar-picker-area">

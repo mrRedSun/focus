@@ -1,13 +1,12 @@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { formatClock, formatCountdown, formatDateTime, formatTime } from "@/lib/format";
-import { useNow } from "@/lib/useNow";
+import { formatDateTime, formatTime } from "@/lib/format";
 import type { Enforcement } from "../types";
 
 interface Props {
   enforcement: Enforcement;
   timeZone: string;
-  /** Rendered next to the state when the block can be lifted. */
+  /** Rendered next to the state while the block can be lifted. */
   actions?: React.ReactNode;
 }
 
@@ -21,18 +20,6 @@ function plural(n: number, one: string, many: string) {
  */
 export function EnforcementPanel({ enforcement: e, timeZone, actions }: Props) {
   const until = formatDateTime(e.until, timeZone);
-  if (e.status === "excepted" && e.exception) {
-    return (
-      <div className="space-y-2" data-testid="enforcement">
-        <BreakCountdown until={e.exception.until} timeZone={timeZone} />
-        <p className="text-xs text-muted-foreground">
-          {e.router === "applied" ? "The router has lifted the block for the break." : "Waiting for the router to lift the block…"}{" "}
-          Usage during the break still counts.
-        </p>
-        {actions}
-      </div>
-    );
-  }
   return (
     <div className="space-y-3" data-testid="enforcement">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -99,18 +86,4 @@ function BlockState({ e, timeZone }: { e: Enforcement; timeZone: string }) {
         </Alert>
       );
   }
-}
-
-/** The time left of an earned break, ticking every second. */
-function BreakCountdown({ until, timeZone }: { until: string; timeZone: string }) {
-  const now = useNow();
-  const left = new Date(until).getTime() - now;
-  return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1" role="timer" aria-live="off">
-      <span className="text-2xl font-semibold tabular-nums">{left > 0 ? formatCountdown(left) : "0:00"}</span>
-      <span className="text-sm text-muted-foreground">
-        {left > 0 ? `earned break · blocked again at ${formatClock(until, timeZone)}` : "Break over, blocking again…"}
-      </span>
-    </div>
-  );
 }

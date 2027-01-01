@@ -5,6 +5,9 @@ import type { QuotaState } from "../types";
 const base: QuotaState = {
   model: "daily",
   limit_min: 30,
+  earned_min: 0,
+  allowance_min: 30,
+  limit_used: false,
   used_min: 12,
   remaining_min: 18,
   would_block: false,
@@ -28,6 +31,13 @@ describe("QuotaSummary", () => {
       />,
     );
     expect(screen.getByText(/Would block until/)).toBeInTheDocument();
+  });
+
+  it("measures the use against the allowance and marks the earned part", () => {
+    render(<QuotaSummary quota={{ ...base, limit_min: 30, earned_min: 10, allowance_min: 40, used_min: 20, remaining_min: 20 }} timeZone="UTC" />);
+    expect(screen.getByText(/^of 40 min/)).toHaveTextContent("of 40 min, 10 earned");
+    expect(screen.getByTestId("earned-from")).toHaveStyle({ left: "75%" });
+    expect(screen.getByText(/30 min a day plus 10 min earned/)).toBeInTheDocument();
   });
 
   it("describes a rolling window", () => {
