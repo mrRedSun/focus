@@ -1,5 +1,5 @@
+import { formatMinutes } from "@/lib/format";
 import type { StarStep } from "../api";
-import { breakLength } from "../game/score";
 import { Star } from "./Star";
 
 /** Which score earns what, straight from the server's steps. */
@@ -13,7 +13,7 @@ export function StarLadder({ steps, rewarded }: { steps: readonly StarStep[]; re
             {s.stars} {s.stars === 1 ? "star" : "stars"}:
           </span>
           <span>{s.min_percent}%</span>
-          {rewarded && <b>{breakLength(s.seconds)}</b>}
+          {rewarded && <b>{formatMinutes(s.minutes)}</b>}
         </li>
       ))}
     </ul>

@@ -140,7 +140,7 @@ describe("PracticePage", () => {
     it("says what a game can earn and which score earns it", async () => {
       mockGame();
       renderPage();
-      expect(await screen.findByText("Unblock Reddit for up to 5 minutes")).toBeInTheDocument();
+      expect(await screen.findByText("Earn up to 5 min more of Reddit")).toBeInTheDocument();
       expect(screen.getByText(/1 of 5 rewarded games used today/)).toBeInTheDocument();
       const steps = within(screen.getByRole("list", { name: "What a score earns" })).getAllByRole("listitem");
       expect(steps.map((s) => s.textContent)).toEqual(["1 star:40%1 min", "2 stars:50%2 min", "3 stars:60%3 min", "4 stars:70%4 min", "5 stars:85%5 min"]);
@@ -564,8 +564,8 @@ describe("PracticePage", () => {
     };
 
     it.each([
-      [3, "Great escape. 1170 points, 3 of 5 stars. You earned 3 min. The block is lifted until", "90 points short of star 4."],
-      [5, "Total demolition. 1620 points, 5 of 5 stars. You earned 5 min. The block is lifted until", null],
+      [3, "Great escape. 1170 points, 3 of 5 stars. You earned 3 min. Added to your allowance. Only minutes you really use count.", "90 points short of star 4."],
+      [5, "Total demolition. 1620 points, 5 of 5 stars. You earned 5 min. Added to your allowance. Only minutes you really use count.", null],
     ])("turns %i stars into minutes", async (stars, heading, missing) => {
       expect(await finish(doneResult(stars))).toContain(heading);
       if (missing) expect(screen.getByText(missing)).toBeInTheDocument();
@@ -588,7 +588,7 @@ describe("PracticePage", () => {
 
     it("celebrates a practice game and says that it earned nothing", async () => {
       const res = doneResult(3);
-      const heading = await finish({ ...res, grant: null, no_reward: "not_blocked", round: { ...res.round, rewarded: false } }, { ...last, rewarded: false });
+      const heading = await finish({ ...res, result: { score: 1170, max_score: 1800, stars: 3, max_stars: 5, earned_min: 0 }, no_reward: "not_blocked", round: { ...res.round, rewarded: false } }, { ...last, rewarded: false });
       expect(heading).toContain("3 of 5 stars. Practice game: no minutes earned.");
       expect(heading).not.toContain("You earned");
     });

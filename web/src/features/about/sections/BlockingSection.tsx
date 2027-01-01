@@ -73,7 +73,7 @@ export function BlockingSection() {
           <InfoCard title="A block ends when">
             <ul>
               <li>the quota resets, or the fixed block time is over;</li>
-              <li>you earn a break, for a few minutes;</li>
+              <li>you earn minutes, until you have used them;</li>
               <li>the group is set to Shadow;</li>
               <li>a change to the quota or to the owner of a device lifts it;</li>
               <li>focus stops and the lifetime runs out.</li>
@@ -86,7 +86,7 @@ export function BlockingSection() {
         text={
           <>
             <p>
-              During a block you can earn a break on the <PageLink to="/practice">Practice</PageLink> page. There are four
+              Once the quota is used, you can earn more minutes on the <PageLink to="/practice">Practice</PageLink> page. There are four
               games: Multiplication, Flags (whose flag is this?), Capitals, and Mixed with all three. A game has {gameRounds}{" "}
               rounds of {roundQuestions} questions, each round harder, and must be finished within {gameLimitMin} minutes.
             </p>
@@ -97,12 +97,17 @@ export function BlockingSection() {
             </p>
             <p>
               The score gives stars: {starPercents.join(", ").replace(/, (\d+)$/, " and $1")}% of all points are one to {starPercents.length} stars.
-              Each star opens the group for one part in {starPercents.length} of its minutes, on all your devices. Without a star nothing is
-              earned, and the game does not count as a rewarded one. The break never goes past the end of the block. Minutes
-              you use in a break are still counted.
+              Each star is one part in {starPercents.length} of the group's minutes, rounded up. Without a star nothing is
+              earned, and the game does not count as a rewarded one.
             </p>
             <p>
-              A game earns a break only if you start it in Enforce mode while the quota is used. In Shadow mode, or after the
+              Earned minutes are added to your allowance: with a limit of 30 minutes and 4 earned, you have 34. The block ends
+              on all your devices and comes back when you have used them. No clock runs while you do something else. Wins add
+              up. Minutes counted during the block, before you won, do not use up what you earn. A daily quota starts again
+              with its plain limit at the reset; with a moving window, earned minutes count for the length of one window.
+            </p>
+            <p>
+              A game earns minutes only if you start it in Enforce mode while the quota is used. In Shadow mode, or after the
               daily number of rewarded games, it is only practice.
             </p>
           </>

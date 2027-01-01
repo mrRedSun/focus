@@ -4,49 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/store"
 )
-
-// Three quick wins give three back-to-back breaks, not overlapping ones.
-func TestQuickWinsGiveBackToBackBreaks(t *testing.T) {
-	f := newGameFixture(t)
-	var grants []*domain.Grant
-	for range 3 {
-		res := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID)
-		if res.Grant == nil {
-			t.Fatalf("win %d earned nothing: %q", len(grants)+1, res.NoReward)
-		}
-		grants = append(grants, res.Grant)
-	}
-	for i := 1; i < len(grants); i++ {
-		if !grants[i].Start.Equal(grants[i-1].Until) || grants[i].Until.Sub(grants[i].Start) != 5*time.Minute {
-			t.Fatalf("break %d = [%v, %v), previous ends %v", i+1, grants[i].Start, grants[i].Until, grants[i-1].Until)
-		}
-	}
-}
-
-// Queued breaks are clamped at the block's end; once they reach it a new
-// round is practice and says so before it starts.
-func TestQueuedBreaksStopAtTheBlockEnd(t *testing.T) {
-	f := newGameFixture(t)
-	reset := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
-	f.now = reset.Add(-8 * time.Minute)
-	a := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID).Grant
-	b := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID).Grant
-	if a == nil || b == nil || !b.Start.Equal(a.Until) || !b.Until.Equal(reset) {
-		t.Fatalf("breaks %+v %+v, want the second clamped at %v", a, b, reset)
-	}
-	st, err := f.g.Status(context.Background(), "multiplication", f.person.ID, groupPtr(f.reddit.ID))
-	if err != nil || st.Eligibility.Rewardable || st.Eligibility.Reason != NoRewardBlockEnds {
-		t.Fatalf("eligibility = %+v %v", st.Eligibility, err)
-	}
-	if v := f.start(t, groupPtr(f.reddit.ID)); v.Rewarded {
-		t.Fatal("a round that cannot earn anything was started as rewarded")
-	}
-}
 
 // A practice round left open is replaced when a rewarded round is asked
 // for, and the page does not resume it.

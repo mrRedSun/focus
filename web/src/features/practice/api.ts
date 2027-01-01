@@ -6,14 +6,14 @@ export type QuestionKind = "number" | "choice";
 
 export type Level = "new" | "learning" | "good" | "mastered";
 
-export type NoRewardReason = "" | "no_group" | "shadow" | "not_blocked" | "cap_reached" | "block_ends" | "low_score";
+export type NoRewardReason = "" | "no_group" | "shadow" | "not_blocked" | "cap_reached" | "low_score";
 
 /** What a score of at least min_percent of the maximum earns. */
 export interface StarStep {
   stars: number;
   min_percent: number;
-  /** All of the break earned with this many stars, not only this star's part. */
-  seconds: number;
+  /** All the minutes this many stars earn, not only this star's part. */
+  minutes: number;
 }
 
 export interface Eligibility {
@@ -105,7 +105,8 @@ export interface GameResult {
   max_score: number;
   stars: number;
   max_stars: number;
-  earned_seconds: number;
+  /** What was added to the allowance, 0 without a reward. */
+  earned_min: number;
 }
 
 export interface AnswerResult {
@@ -122,7 +123,6 @@ export interface AnswerResult {
   /** Set with the last answer of the game. */
   result: GameResult | null;
   round: Round;
-  grant: { start: string; until: string } | null;
   no_reward: NoRewardReason;
 }
 

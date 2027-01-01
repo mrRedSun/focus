@@ -37,10 +37,10 @@ func (f *gameFixture) playFor(t *testing.T, id string, right int) AnswerResult {
 	}
 }
 
-func TestTheStarsDecideTheLengthOfTheBreak(t *testing.T) {
+func TestTheStarsDecideTheEarnedMinutes(t *testing.T) {
 	// 8 of 18 are 44%, 9 are 50%, 11 are 61%, 13 are 72%, 16 are 89%.
 	for stars, right := range []int{7, 8, 9, 11, 13, 16} {
-		for _, reward := range []int{5, 3} {
+		for reward, minutes := range map[int][6]int{5: {0, 1, 2, 3, 4, 5}, 3: {0, 1, 2, 2, 3, 3}} {
 			t.Run(fmt.Sprintf("%d stars of %d minutes", stars, reward), func(t *testing.T) {
 				t.Parallel()
 				f := newGameFixture(t)
@@ -50,11 +50,11 @@ func TestTheStarsDecideTheLengthOfTheBreak(t *testing.T) {
 					t.Fatal(err)
 				}
 				res := f.playFor(t, f.start(t, groupPtr(f.reddit.ID)).ID, right)
-				want := time.Duration(reward*stars) * time.Minute / 5
-				if res.Result == nil || *res.Result != (RoundResult{Score: right * 100, MaxScore: 1800, Stars: stars, Earned: want}) {
-					t.Fatalf("result = %+v, want %d stars and %v", res.Result, stars, want)
+				want := minutes[stars]
+				if res.Result == nil || *res.Result != (RoundResult{Score: right * 100, MaxScore: 1800, Stars: stars}) {
+					t.Fatalf("result = %+v, want %d stars", res.Result, stars)
 				}
-				grants, err := f.s.Grants(ctx, f.now)
+				grants, err := f.s.GrantsSince(ctx, t0)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -68,8 +68,8 @@ func TestTheStarsDecideTheLengthOfTheBreak(t *testing.T) {
 					}
 					return
 				}
-				if res.Grant == nil || res.NoReward != "" || res.Grant.Until.Sub(res.Grant.Start) != want ||
-					len(grants) != 1 || grants[0].Until.Sub(grants[0].Start) != want || st.Eligibility.RoundsToday != 1 {
+				if res.Grant == nil || res.NoReward != "" || res.Grant.Minutes != want ||
+					len(grants) != 1 || grants[0].Minutes != want || st.Eligibility.RoundsToday != 1 {
 					t.Fatalf("grant %+v, stored %+v, %d rounds today", res.Grant, grants, st.Eligibility.RoundsToday)
 				}
 			})
@@ -77,7 +77,7 @@ func TestTheStarsDecideTheLengthOfTheBreak(t *testing.T) {
 	}
 }
 
-func TestAPracticeRoundHasStarsButNoBreak(t *testing.T) {
+func TestAPracticeRoundHasStarsButNoMinutes(t *testing.T) {
 	f := newGameFixture(t)
 	res := f.playFor(t, f.start(t, nil).ID, game.RoundSize)
 	if *res.Result != (RoundResult{Score: 1800, MaxScore: 1800, Stars: 5}) || res.Grant != nil || res.NoReward != "" {
@@ -85,23 +85,13 @@ func TestAPracticeRoundHasStarsButNoBreak(t *testing.T) {
 	}
 }
 
-// What was granted is reported, not what the stars are worth.
-func TestTheEarnedTimeStopsAtTheBlockEnd(t *testing.T) {
-	f := newGameFixture(t)
-	f.now = time.Date(2026, 12, 22, 2, 58, 30, 0, time.UTC) // the block ends at 03:00
-	res := f.playFor(t, f.start(t, groupPtr(f.reddit.ID)).ID, game.RoundSize)
-	if res.Result.Stars != 5 || res.Result.Earned != 90*time.Second {
-		t.Fatalf("result = %+v", res.Result)
-	}
-}
-
 func TestTheStepsToTheRewardAreAlwaysListed(t *testing.T) {
 	f := newGameFixture(t)
 	for name, tc := range map[string]struct {
 		group *domain.GroupID
-		star  time.Duration
+		star  int
 	}{
-		"blocked": {groupPtr(f.reddit.ID), time.Minute}, "shadow": {groupPtr(f.youtube.ID), time.Minute}, "no group": {nil, 0},
+		"blocked": {groupPtr(f.reddit.ID), 1}, "shadow": {groupPtr(f.youtube.ID), 1}, "no group": {nil, 0},
 	} {
 		ov, err := f.g.Overview(context.Background(), f.person.ID, tc.group)
 		if err != nil {
@@ -109,7 +99,7 @@ func TestTheStepsToTheRewardAreAlwaysListed(t *testing.T) {
 		}
 		steps := ov.Eligibility.Stars()
 		for i, want := range []int{40, 50, 60, 70, 85} {
-			if len(steps) != 5 || steps[i] != (StarReward{Stars: i + 1, MinPercent: want, Break: time.Duration(i+1) * tc.star}) {
+			if len(steps) != 5 || steps[i] != (StarReward{Stars: i + 1, MinPercent: want, Minutes: (i + 1) * tc.star}) {
 				t.Fatalf("%s: steps = %+v", name, steps)
 			}
 		}

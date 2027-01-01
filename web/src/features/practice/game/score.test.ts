@@ -1,5 +1,5 @@
 import { starSteps } from "../fixtures";
-import { breakLength, dangerMs, isQuick, starProgress, tension, worth } from "./score";
+import { dangerMs, isQuick, starProgress, tension, worth } from "./score";
 
 describe("worth", () => {
   it("falls evenly from the start without a full-speed part", () => {
@@ -30,16 +30,10 @@ describe("tension", () => {
 
 describe("starProgress", () => {
   it("counts the stars reached and what the next one takes", () => {
-    expect(starProgress(0, 1800, starSteps)).toEqual({ earned: 0, next: { star: 1, missing: 720, extraSeconds: 60 } });
+    expect(starProgress(0, 1800, starSteps)).toEqual({ earned: 0, next: { star: 1, missing: 720, extraMinutes: 1 } });
     expect(starProgress(719, 1800, starSteps).earned).toBe(0);
-    expect(starProgress(720, 1800, starSteps)).toEqual({ earned: 1, next: { star: 2, missing: 180, extraSeconds: 60 } });
-    expect(starProgress(1260, 1800, starSteps)).toEqual({ earned: 4, next: { star: 5, missing: 270, extraSeconds: 60 } });
+    expect(starProgress(720, 1800, starSteps)).toEqual({ earned: 1, next: { star: 2, missing: 180, extraMinutes: 1 } });
+    expect(starProgress(1260, 1800, starSteps)).toEqual({ earned: 4, next: { star: 5, missing: 270, extraMinutes: 1 } });
     expect(starProgress(1530, 1800, starSteps)).toEqual({ earned: 5, next: null });
-  });
-});
-
-describe("breakLength", () => {
-  it("names minutes and seconds only when there are any", () => {
-    expect([0, 36, 60, 72, 300].map(breakLength)).toEqual(["0 s", "36 s", "1 min", "1 min 12 s", "5 min"]);
   });
 });

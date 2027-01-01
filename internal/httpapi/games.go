@@ -91,7 +91,7 @@ type eligibilityDTO struct {
 type starRewardDTO struct {
 	Stars      int `json:"stars"`
 	MinPercent int `json:"min_percent"`
-	Seconds    int `json:"seconds"`
+	Minutes    int `json:"minutes"`
 }
 
 func toEligibility(e service.Eligibility) eligibilityDTO {
@@ -100,7 +100,7 @@ func toEligibility(e service.Eligibility) eligibilityDTO {
 		RoundsToday: e.RoundsToday, MaxRounds: e.MaxRounds, BlockedUntil: ts(e.BlockedUntil), Stars: []starRewardDTO{},
 	}
 	for _, s := range e.Stars() {
-		out.Stars = append(out.Stars, starRewardDTO{Stars: s.Stars, MinPercent: s.MinPercent, Seconds: int(s.Break.Seconds())})
+		out.Stars = append(out.Stars, starRewardDTO{Stars: s.Stars, MinPercent: s.MinPercent, Minutes: s.Minutes})
 	}
 	return out
 }
@@ -148,17 +148,13 @@ type answerInput struct {
 	TimedOut bool   `json:"timed_out"`
 }
 
-type grantDTO struct {
-	Start string `json:"start"`
-	Until string `json:"until"`
-}
-
 type resultDTO struct {
-	Score         int `json:"score"`
-	MaxScore      int `json:"max_score"`
-	Stars         int `json:"stars"`
-	MaxStars      int `json:"max_stars"`
-	EarnedSeconds int `json:"earned_seconds"`
+	Score    int `json:"score"`
+	MaxScore int `json:"max_score"`
+	Stars    int `json:"stars"`
+	MaxStars int `json:"max_stars"`
+	// EarnedMin is what was added to the allowance, 0 without a reward.
+	EarnedMin int `json:"earned_min"`
 }
 
 type answerDTO struct {
@@ -171,7 +167,6 @@ type answerDTO struct {
 	Won         bool       `json:"won"`
 	Round       roundDTO   `json:"round"`
 	Result      *resultDTO `json:"result"`
-	Grant       *grantDTO  `json:"grant"`
 	NoReward    string     `json:"no_reward"`
 }
 
@@ -327,10 +322,10 @@ func (a *api) answerRound(w http.ResponseWriter, r *http.Request) {
 		Points: res.Points, SpeedPoints: res.SpeedPoints, Won: res.Won, Round: toRound(res.Round), NoReward: res.NoReward,
 	}
 	if s := res.Result; s != nil {
-		out.Result = &resultDTO{Score: s.Score, MaxScore: s.MaxScore, Stars: s.Stars, MaxStars: game.MaxStars(), EarnedSeconds: int(s.Earned.Seconds())}
-	}
-	if res.Grant != nil {
-		out.Grant = &grantDTO{Start: res.Grant.Start.UTC().Format(time.RFC3339), Until: res.Grant.Until.UTC().Format(time.RFC3339)}
+		out.Result = &resultDTO{Score: s.Score, MaxScore: s.MaxScore, Stars: s.Stars, MaxStars: game.MaxStars()}
+		if res.Grant != nil {
+			out.Result.EarnedMin = res.Grant.Minutes
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

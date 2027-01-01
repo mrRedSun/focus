@@ -42,16 +42,15 @@ type EnforcementStatus struct {
 	WGElements  int
 }
 
-// Grant is an earned break: an exception to a person's block of a group
-// over [Start, Until), for a won practice round.
+// Grant is the minutes a won practice round added to a person's allowance
+// for a group, in the quota period that contains CreatedAt.
 type Grant struct {
 	ID        int64
 	Person    PersonID
 	Group     GroupID
 	RoundID   string
 	CreatedAt time.Time
-	Start     time.Time
-	Until     time.Time
+	Minutes   int
 }
 
 // RoundStatus is where a practice round is.

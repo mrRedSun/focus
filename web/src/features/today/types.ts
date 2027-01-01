@@ -9,9 +9,16 @@ export interface Span {
 
 export interface QuotaState {
   model: QuotaModel;
+  /** The configured limit. */
   limit_min: number;
+  /** What won games add to the limit now. */
+  earned_min: number;
+  /** limit_min and earned_min together: what can be used before a block. */
+  allowance_min: number;
   used_min: number;
   remaining_min: number;
+  /** The configured limit is used up, so a game can earn minutes, also while earned ones are left. */
+  limit_used: boolean;
   would_block: boolean;
   blocked_until: string | null;
   window_start: string;
@@ -37,15 +44,9 @@ export interface DeviceToday {
 }
 
 /** What the plan does with a person's current block of an enforced group. */
-export type BlockStatus = "blocking" | "excepted" | "no_addresses" | "no_devices" | "truncated";
+export type BlockStatus = "blocking" | "no_addresses" | "no_devices" | "truncated";
 /** Whether the router confirmed it. Only "applied" means the router holds it. */
 export type RouterState = "applied" | "pending" | "failed" | "unavailable";
-
-export interface BlockException {
-  kind: "earned";
-  start: string;
-  until: string;
-}
 
 export interface Enforcement {
   status: BlockStatus;
@@ -56,7 +57,6 @@ export interface Enforcement {
   addresses: string[];
   applied_addresses: string[];
   devices: number;
-  exception: BlockException | null;
   last_error: string;
 }
 
@@ -66,8 +66,6 @@ export interface GroupToday {
   mode: EnforcementMode;
   enforcement: Enforcement | null;
   reward: Reward;
-  /** Charged minutes that fell into earned breaks. */
-  earned_min: number;
   charged_min: number;
   charged: Span[];
   quota: QuotaState;

@@ -186,9 +186,16 @@ type Recomputed struct {
 	// in Range.
 	Outcomes []domain.UsageMinute
 	Charged  []domain.ChargedMinute
-	// BlockStarts is where would-be blocks are replaced (by start minute).
-	BlockStarts domain.MinuteRange
-	Blocks      []domain.WouldBeBlock
+	Blocks   []BlockRewrite
+}
+
+// BlockRewrite replaces a person's would-be blocks of a group that start in
+// Starts.
+type BlockRewrite struct {
+	Person domain.PersonID
+	Group  domain.GroupID
+	Starts domain.MinuteRange
+	Blocks []domain.WouldBeBlock
 }
 
 // SaveRecompute replaces the derived data for a range in one transaction.
@@ -223,15 +230,18 @@ func (s *Store) SaveRecompute(ctx context.Context, r Recomputed) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM would_be_blocks WHERE start_min >= ? AND start_min < ?`, r.BlockStarts.From, r.BlockStarts.To); err != nil {
-			return err
-		}
-		for _, b := range r.Blocks {
-			_, err := tx.ExecContext(ctx, `
-				INSERT INTO would_be_blocks (person_id, group_id, start_min, end_min, used_min, limit_min, model)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, b.Person, b.Group, b.Start, b.End, b.UsedMin, b.LimitMin, b.Model)
-			if err != nil {
+		for _, w := range r.Blocks {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM would_be_blocks WHERE person_id = ? AND group_id = ? AND start_min >= ? AND start_min < ?`,
+				w.Person, w.Group, w.Starts.From, w.Starts.To); err != nil {
 				return err
+			}
+			for _, b := range w.Blocks {
+				_, err := tx.ExecContext(ctx, `
+					INSERT INTO would_be_blocks (person_id, group_id, start_min, end_min, used_min, limit_min, model)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`, b.Person, b.Group, b.Start, b.End, b.UsedMin, b.LimitMin, b.Model)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -271,7 +281,7 @@ func (s *Store) Prune(ctx context.Context, rawBefore, chargedBefore domain.Minut
 			{`DELETE FROM charged_minutes WHERE minute < ?`, chargedBefore},
 			{`DELETE FROM would_be_blocks WHERE end_min < ?`, chargedBefore},
 			{`DELETE FROM enforced_blocks WHERE end_min < ?`, chargedBefore},
-			{`DELETE FROM grants WHERE until < ?`, chargedBefore.Time().Unix()},
+			{`DELETE FROM grants WHERE created_at < ?`, chargedBefore.Time().Unix()},
 			{`DELETE FROM game_rounds WHERE status <> 'active' AND started_at < ?`, rawBefore.Time().Unix()},
 		} {
 			if _, err := tx.ExecContext(ctx, q.sql, q.arg); err != nil {

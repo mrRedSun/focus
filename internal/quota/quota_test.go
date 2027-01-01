@@ -35,7 +35,7 @@ func TestDailyBlocksUntilReset(t *testing.T) {
 	start := at(loc, 2026, 12, 21, 20, 0)
 	charged := run(start, 45) // 20:00-20:44, limit reached at 20:29
 
-	ev := Evaluate(q, loc, charged, at(loc, 2026, 12, 21, 12, 0), at(loc, 2026, 12, 21, 21, 0))
+	ev := Evaluate(q, loc, charged, nil, at(loc, 2026, 12, 21, 12, 0), at(loc, 2026, 12, 21, 21, 0))
 	if len(ev.Blocks) != 1 {
 		t.Fatalf("blocks = %+v", ev.Blocks)
 	}
@@ -52,13 +52,13 @@ func TestDailyBlocksUntilReset(t *testing.T) {
 	}
 
 	// Before the limit: not blocked, remaining counts down.
-	ev = Evaluate(q, loc, charged, at(loc, 2026, 12, 21, 12, 0), at(loc, 2026, 12, 21, 20, 9))
+	ev = Evaluate(q, loc, charged, nil, at(loc, 2026, 12, 21, 12, 0), at(loc, 2026, 12, 21, 20, 9))
 	if ev.State.Blocked || ev.State.UsedMin != 10 || ev.State.RemainingMin != 20 || len(ev.Blocks) != 0 {
 		t.Errorf("early state = %+v blocks %+v", ev.State, ev.Blocks)
 	}
 
 	// After the reset the day starts again.
-	ev = Evaluate(q, loc, charged, at(loc, 2026, 12, 21, 12, 0), at(loc, 2026, 12, 22, 4, 0))
+	ev = Evaluate(q, loc, charged, nil, at(loc, 2026, 12, 21, 12, 0), at(loc, 2026, 12, 22, 4, 0))
 	if ev.State.Blocked || ev.State.UsedMin != 0 || len(ev.Blocks) != 1 {
 		t.Errorf("next day state = %+v blocks %d", ev.State, len(ev.Blocks))
 	}
@@ -68,7 +68,7 @@ func TestDailyMinutesBeforeResetBelongToThePreviousDay(t *testing.T) {
 	loc := mustLoc(t, "Europe/Berlin")
 	q := domain.Quota{Model: domain.QuotaDaily, LimitMin: 20, ResetAt: 4 * 60}
 	charged := append(run(at(loc, 2026, 12, 22, 3, 50), 10), run(at(loc, 2026, 12, 22, 4, 0), 15)...)
-	ev := Evaluate(q, loc, charged, at(loc, 2026, 12, 22, 3, 0), at(loc, 2026, 12, 22, 4, 30))
+	ev := Evaluate(q, loc, charged, nil, at(loc, 2026, 12, 22, 3, 0), at(loc, 2026, 12, 22, 4, 30))
 	if ev.State.UsedMin != 15 || ev.State.Blocked || len(ev.Blocks) != 0 {
 		t.Fatalf("state = %+v blocks %+v", ev.State, ev.Blocks)
 	}
@@ -78,7 +78,7 @@ func TestDailyFromMidDayCountsTheWholeDay(t *testing.T) {
 	loc := time.UTC
 	q := domain.Quota{Model: domain.QuotaDaily, LimitMin: 20, ResetAt: 0}
 	charged := run(at(loc, 2026, 12, 21, 8, 0), 25)
-	ev := Evaluate(q, loc, charged, at(loc, 2026, 12, 21, 8, 10), at(loc, 2026, 12, 21, 9, 0))
+	ev := Evaluate(q, loc, charged, nil, at(loc, 2026, 12, 21, 8, 10), at(loc, 2026, 12, 21, 9, 0))
 	if ev.State.UsedMin != 25 || len(ev.Blocks) != 1 || ev.Blocks[0].Start != at(loc, 2026, 12, 21, 8, 20) {
 		t.Fatalf("state = %+v blocks %+v", ev.State, ev.Blocks)
 	}
@@ -91,7 +91,7 @@ func TestDailyResetAcrossDST(t *testing.T) {
 	// Spring forward (2026-03-29 02:00 -> 03:00): the day from 03-28 04:00
 	// to 03-29 04:00 is 23 hours long; the block still ends at 04:00 local.
 	charged := run(at(loc, 2026, 3, 29, 1, 0), 10)
-	ev := Evaluate(q, loc, charged, at(loc, 2026, 3, 28, 12, 0), at(loc, 2026, 3, 29, 3, 30))
+	ev := Evaluate(q, loc, charged, nil, at(loc, 2026, 3, 28, 12, 0), at(loc, 2026, 3, 29, 3, 30))
 	if len(ev.Blocks) != 1 {
 		t.Fatalf("blocks = %+v", ev.Blocks)
 	}
@@ -104,7 +104,7 @@ func TestDailyResetAcrossDST(t *testing.T) {
 	}
 
 	// Fall back (2026-10-25 03:00 -> 02:00): the day is 25 hours long.
-	ev = Evaluate(q, loc, nil, at(loc, 2026, 10, 25, 0, 0), at(loc, 2026, 10, 25, 3, 30))
+	ev = Evaluate(q, loc, nil, nil, at(loc, 2026, 10, 25, 0, 0), at(loc, 2026, 10, 25, 3, 30))
 	if got := ev.State.NextReset - ev.State.WindowStart; got != 25*60 {
 		t.Errorf("fall-back day is %d minutes", got)
 	}
@@ -202,7 +202,7 @@ func TestRolling(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ev := Evaluate(q, time.UTC, tt.charged, b-60, tt.now)
+			ev := Evaluate(q, time.UTC, tt.charged, nil, b-60, tt.now)
 			if len(ev.Blocks) != len(tt.wantBlocks) {
 				t.Fatalf("blocks = %+v, want %+v", ev.Blocks, tt.wantBlocks)
 			}

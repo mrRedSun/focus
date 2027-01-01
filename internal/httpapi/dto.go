@@ -239,20 +239,28 @@ func (in groupInput) toDomain() (domain.Group, error) {
 	return g, nil
 }
 
+// quotaStateDTO: allowance_min is limit_min (the configured limit) plus
+// earned_min, and what used_min and remaining_min are measured against.
 type quotaStateDTO struct {
 	Model        domain.QuotaModel `json:"model"`
 	LimitMin     int               `json:"limit_min"`
+	EarnedMin    int               `json:"earned_min"`
+	AllowanceMin int               `json:"allowance_min"`
 	UsedMin      int               `json:"used_min"`
 	RemainingMin int               `json:"remaining_min"`
-	WouldBlock   bool              `json:"would_block"`
-	BlockedUntil *string           `json:"blocked_until"`
-	WindowStart  string            `json:"window_start"`
-	NextReset    *string           `json:"next_reset"`
+	// LimitUsed: the configured limit is used up, so a game can earn
+	// minutes, also while earned ones are left.
+	LimitUsed    bool    `json:"limit_used"`
+	WouldBlock   bool    `json:"would_block"`
+	BlockedUntil *string `json:"blocked_until"`
+	WindowStart  string  `json:"window_start"`
+	NextReset    *string `json:"next_reset"`
 }
 
 func toQuotaState(s quota.State) quotaStateDTO {
 	out := quotaStateDTO{
-		Model: s.Model, LimitMin: s.LimitMin, UsedMin: s.UsedMin, RemainingMin: s.RemainingMin,
+		Model: s.Model, LimitMin: s.LimitMin, EarnedMin: s.EarnedMin, AllowanceMin: s.AllowanceMin(),
+		UsedMin: s.UsedMin, RemainingMin: s.RemainingMin, LimitUsed: s.LimitUsed(),
 		WouldBlock: s.Blocked, WindowStart: minuteTS(s.WindowStart),
 	}
 	if s.Blocked {

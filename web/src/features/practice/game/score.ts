@@ -43,7 +43,7 @@ export function pointsFor(step: StarStep, maxScore: number): number {
 export interface StarProgress {
   earned: number;
   /** Null once every star is earned. */
-  next: { star: number; missing: number; extraSeconds: number } | null;
+  next: { star: number; missing: number; extraMinutes: number } | null;
 }
 
 /** The stars a score has reached, and the way to the next one. */
@@ -53,13 +53,6 @@ export function starProgress(score: number, maxScore: number, steps: readonly St
   if (!next) return { earned: steps.length, next: null };
   return {
     earned: at,
-    next: { star: next.stars, missing: pointsFor(next, maxScore) - score, extraSeconds: next.seconds - (steps[at - 1]?.seconds ?? 0) },
+    next: { star: next.stars, missing: pointsFor(next, maxScore) - score, extraMinutes: next.minutes - (steps[at - 1]?.minutes ?? 0) },
   };
-}
-
-/** "3 min", "36 s" or "1 min 12 s". */
-export function breakLength(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
-  return [m > 0 && `${String(m)} min`, (s > 0 || m === 0) && `${String(s)} s`].filter(Boolean).join(" ");
 }

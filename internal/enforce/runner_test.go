@@ -21,7 +21,6 @@ type fakeStore struct {
 	mu       sync.Mutex
 	groups   []domain.Group
 	devices  []domain.Device
-	grants   []domain.Grant
 	status   domain.EnforcementStatus
 	enforced []domain.EnforcedBlock
 }
@@ -30,16 +29,7 @@ func (f *fakeStore) ListGroups(context.Context) ([]domain.Group, error) { return
 func (f *fakeStore) ListDevices(context.Context) ([]domain.Device, error) {
 	return f.devices, nil
 }
-func (f *fakeStore) Grants(_ context.Context, at time.Time) ([]domain.Grant, error) {
-	var out []domain.Grant
-	for _, g := range f.grants {
-		if g.Until.After(at) {
-			out = append(out, g)
-		}
-	}
-	return out, nil
-}
-func (f *fakeStore) RecordEnforcedBlocks(_ context.Context, b []domain.EnforcedBlock) error {
+func (f *fakeStore) RecordEnforcedBlocks(_ context.Context, b []domain.EnforcedBlock, _ domain.Minute) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.enforced = append(f.enforced, b...)
@@ -241,34 +231,29 @@ func TestRunnerWithAnOldAgent(t *testing.T) {
 	}
 }
 
-func TestRunnerClearsOnceAfterTheLastBlock(t *testing.T) {
+// A win raises the allowance, so the person is no longer blocked: the next
+// sync clears the router at once, and blocks again when the earned minutes
+// are used.
+func TestRunnerLiftsAfterAWinAndBlocksAgain(t *testing.T) {
 	f := newFixture(domain.ModeEnforce)
 	if err := f.sync(t); err != nil {
 		t.Fatal(err)
 	}
-	// An exception to the block's end leaves nothing to hold.
-	f.store.grants = []domain.Grant{{Person: 1, Group: 1, Start: t0, Until: t0.Add(8 * time.Hour)}}
-	next, err := f.r.Sync(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(f.router.calls) != 2 || len(f.router.calls[1]) != 0 {
-		t.Fatalf("calls = %+v", f.router.calls)
-	}
-	if b := f.r.View().Blocks[0]; b.Status != StatusExcepted || b.Router != RouterApplied {
-		t.Fatalf("block = %+v", b)
-	}
-	if !next.Equal(t0.Add(8 * time.Hour)) {
-		t.Fatalf("next = %v", next)
-	}
-	// Nothing to hold any more: no further calls.
+	f.quotas.states[0].Blocked = false
 	for range 3 {
-		if err := f.sync(t); err != nil {
-			t.Fatal(err)
+		next, err := f.r.Sync(context.Background())
+		if err != nil || !next.IsZero() {
+			t.Fatalf("next = %v %v, want no time at which the block returns", next, err)
 		}
+		f.now = f.now.Add(time.Hour)
 	}
-	if len(f.router.calls) != 2 {
-		t.Fatalf("calls = %d", len(f.router.calls))
+	// Nothing to hold any more: cleared once, no further calls.
+	if len(f.router.calls) != 2 || len(f.router.calls[1]) != 0 || len(f.r.View().Blocks) != 0 {
+		t.Fatalf("calls = %+v, view = %+v", f.router.calls, f.r.View())
+	}
+	f.quotas.states[0].Blocked = true
+	if err := f.sync(t); err != nil || len(f.router.calls) != 3 || len(f.router.calls[2]) != 2 {
+		t.Fatalf("re-block: %v %+v", err, f.router.calls)
 	}
 }
 
@@ -337,57 +322,4 @@ func (s *signalRouter) Apply(ctx context.Context, e []router.Element) (router.Ap
 	res, err := s.fakeRouter.Apply(ctx, e)
 	s.called <- struct{}{}
 	return res, err
-}
-
-// An earned break lifts the block at once and the plan's next change is its
-// end, when the runner blocks again.
-func TestRunnerEarnedBreakLiftsAndReturns(t *testing.T) {
-	f := newFixture(domain.ModeEnforce)
-	if err := f.sync(t); err != nil {
-		t.Fatal(err)
-	}
-	f.store.grants = []domain.Grant{{Person: 1, Group: 1, Start: t0, Until: t0.Add(3 * time.Minute)}}
-	next, err := f.r.Sync(context.Background())
-	if err != nil || len(f.router.calls) != 2 || len(f.router.calls[1]) != 0 {
-		t.Fatalf("err %v calls %+v", err, f.router.calls)
-	}
-	if !next.Equal(t0.Add(3 * time.Minute)) {
-		t.Fatalf("next = %v, want the break's end", next)
-	}
-	b := f.r.View().Blocks[0]
-	if b.Status != StatusExcepted || b.Exception.Kind != ExceptionEarned || b.Router != RouterApplied {
-		t.Fatalf("block = %+v", b)
-	}
-	f.now = t0.Add(3 * time.Minute)
-	if err := f.sync(t); err != nil || len(f.router.calls[2]) != 2 {
-		t.Fatalf("re-block: err %v calls %+v", err, f.router.calls)
-	}
-}
-
-// Back-to-back breaks never re-block the router in between.
-func TestRunnerBackToBackBreaksStayLifted(t *testing.T) {
-	f := newFixture(domain.ModeEnforce)
-	f.store.grants = []domain.Grant{
-		{Person: 1, Group: 1, Start: t0, Until: t0.Add(3 * time.Minute)},
-		{Person: 1, Group: 1, Start: t0.Add(3 * time.Minute), Until: t0.Add(6 * time.Minute)},
-	}
-	for _, at := range []time.Duration{0, 3 * time.Minute, 3*time.Minute + time.Second, 5 * time.Minute} {
-		f.now = t0.Add(at)
-		next, err := f.r.Sync(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, c := range f.router.calls {
-			if len(c) != 0 {
-				t.Fatalf("at +%v apply %d blocked again: %+v", at, i, c)
-			}
-		}
-		if b := f.r.View().Blocks[0]; b.Status != StatusExcepted || !b.Exception.Until.Equal(t0.Add(6*time.Minute)) || !next.Equal(t0.Add(6*time.Minute)) {
-			t.Fatalf("at +%v: block %+v next %v", at, b, next)
-		}
-	}
-	f.now = t0.Add(6 * time.Minute)
-	if err := f.sync(t); err != nil || len(f.router.calls[len(f.router.calls)-1]) == 0 {
-		t.Fatalf("not blocked again after the last break: %v", err)
-	}
 }

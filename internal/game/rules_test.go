@@ -112,8 +112,12 @@ func TestStars(t *testing.T) {
 	if r := Play(NewFlags(), testRNG(), nil); len(r.Items) != 18 || r.MaxScore() != 1800 || MaxStars() != 5 {
 		t.Errorf("max score %d, max stars %d", r.MaxScore(), MaxStars())
 	}
-	if Earned(1, 5*time.Minute) != time.Minute || Earned(5, 3*time.Minute) != 3*time.Minute || Earned(2, 3*time.Minute) != 72*time.Second || Earned(0, time.Hour) != 0 {
-		t.Error("earned part of the reward")
+	for reward, want := range map[int][6]int{5: {0, 1, 2, 3, 4, 5}, 3: {0, 1, 2, 2, 3, 3}, 1: {0, 1, 1, 1, 1, 1}, 30: {0, 6, 12, 18, 24, 30}} {
+		for stars, minutes := range want {
+			if got := Earned(stars, reward); got != minutes {
+				t.Errorf("%d stars of %d minutes = %d, want %d", stars, reward, got, minutes)
+			}
+		}
 	}
 }
 

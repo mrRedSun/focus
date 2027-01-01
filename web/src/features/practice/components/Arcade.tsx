@@ -23,7 +23,6 @@ interface Props {
   overview: GamesOverview;
   person: number;
   group: number | null;
-  timeZone: string;
   /** The game the address asks for. */
   wanted: GameName | null;
   /** A game begins or goes on: the address should name it. */
@@ -48,7 +47,7 @@ function sceneOf(s: Session | null, { eligibility }: GamesOverview): Pick<StageP
 }
 
 /** One game after another for one person and group: the phases and what connects them. */
-export function Arcade({ overview, person, group, timeZone, wanted, onPlay, onRefresh }: Props) {
+export function Arcade({ overview, person, group, wanted, onPlay, onRefresh }: Props) {
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const [sound] = useState(() => new SoundBoard(readSoundOn()));
   useEffect(() => () => { sound.close(); }, [sound]);
@@ -125,7 +124,6 @@ export function Arcade({ overview, person, group, timeZone, wanted, onPlay, onRe
             key={session.answer.round.id}
             session={session}
             steps={eligibility.stars}
-            timeZone={timeZone}
             reduced={reduced}
             starting={start.isPending}
             error={start.error?.message}

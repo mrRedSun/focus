@@ -7,13 +7,15 @@ import (
 	"github.com/mrRedSun/focus/internal/domain"
 )
 
-// RecordEnforcedBlocks stores blocks the router just confirmed: new blocks
-// are added, known ones get their last confirmation, end and counts.
-func (s *Store) RecordEnforcedBlocks(ctx context.Context, blocks []domain.EnforcedBlock) error {
-	if len(blocks) == 0 {
-		return nil
-	}
+// RecordEnforcedBlocks stores the blocks the router just confirmed at now,
+// which are all it holds: new blocks are added, known ones get their last
+// confirmation, end and counts, and any other that still ran ends now (a
+// win, a raised limit).
+func (s *Store) RecordEnforcedBlocks(ctx context.Context, blocks []domain.EnforcedBlock, now domain.Minute) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE enforced_blocks SET end_min = MAX(start_min, ?) WHERE end_min > ?`, now, now); err != nil {
+			return err
+		}
 		stmt, err := tx.PrepareContext(ctx, `
 			INSERT INTO enforced_blocks (person_id, group_id, start_min, end_min, first_applied, last_applied, addresses, devices)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)

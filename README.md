@@ -9,9 +9,9 @@ their devices, and compares that with a daily or rolling quota.
 measures and shows what it *would* block. A group switched to **enforce**
 on the Groups page is blocked on the router for the person's devices once
 their quota is used (exact addresses of the group only, never a whole CDN),
-and a good practice game (multiplication, flags, capitals or a mix) earns a
-few minutes of break: on the Today page that is the only way to lift a
-block. The approved design is
+and a good practice game (multiplication, flags, capitals or a mix) adds a
+few minutes to the day's allowance: on the Today page that is the only way to
+lift a block. The approved design is
 [docs/DESIGN.md](docs/DESIGN.md), including the decisions taken while
 building each phase. The dashboard's **About** page explains the same in plain
 words and pictures, with the current settings.
@@ -65,7 +65,7 @@ focus-agent snapshot  ── one SSH ──►   collector → attribution → f
    active; gaps of up to `gap_bridge_min` are bridged.
 6. **Quota.** `daily` (limit, reset time in the configured timezone) or
    `rolling` (limit within a window, fixed block, window restarts when the
-   block ends). In shadow mode the result is recorded as a *would-be block*.
+   block ends). Minutes won in practice games are added to the limit. In shadow mode the result is recorded as a *would-be block*.
 
 **Recognising devices.** A phone or laptop that switches to a new private
 Wi-Fi address looks like a new device, so nothing would be counted or
@@ -125,13 +125,14 @@ catalogue change.
 
 - The quota's own end: the next reset of a daily quota, or the end of a
   rolling block.
-- An earned break: a practice game lifts the block for up to the group's
-  reward minutes (default 5, for at most the group's rewarded games per day,
-  default 5), then it returns. The Practice page offers Multiplication,
+- Earned minutes: a practice game adds up to the group's reward minutes
+  (default 5, for at most the group's rewarded games per day, default 5) to
+  the allowance of the day. They are used up only by counted minutes, like
+  regular time; then the block returns. What is left ends at the reset. The Practice page offers Multiplication,
   Flags, Capitals and Mixed. A game has three rounds of six questions, each
   round harder and every question with a clock. A right first answer gives 50
   points and up to 50 for speed; 40, 50, 60, 70 and 85% of the points give
-  one to five stars, and each star is a fifth of the reward. This is the only
+  one to five stars, and each star is a fifth of the reward, rounded up to whole minutes. This is the only
   way to lift a block from the Today page.
 - An admin switches the group to shadow on the Groups page. A change to the
   group's quota or to the person's devices is also evaluated at once and can

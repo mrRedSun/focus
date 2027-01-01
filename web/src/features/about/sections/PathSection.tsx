@@ -71,7 +71,7 @@ export function PathSection() {
                   The shared address list: which address belongs to which group. For other addresses, only the
                   address and a time. Kept {sharedRetentionDays} days by default after the last lookup.
                 </li>
-                <li>Your practice results and earned breaks.</li>
+                <li>Your practice results and earned minutes.</li>
               </ul>
             </InfoCard>
             <InfoCard title="focus does not store">

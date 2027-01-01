@@ -18,7 +18,12 @@ interface Props {
 
 export function GroupTodayCard({ group, dayStart, dayEnd, timeZone }: Props) {
   const e = group.enforcement;
-  const canEarn = e !== null && (e.status === "blocking" || e.status === "excepted");
+  const canEarn = e ? e.status === "blocking" : group.mode === "enforce" && group.quota.limit_used && !group.quota.would_block;
+  const earn = canEarn && (
+    <Button asChild size="sm">
+      <Link to={`/practice?group=${String(group.group_id)}`}>Earn up to {formatMinutes(group.reward.minutes)}</Link>
+    </Button>
+  );
   return (
     <Card>
       <CardHeader>
@@ -26,24 +31,11 @@ export function GroupTodayCard({ group, dayStart, dayEnd, timeZone }: Props) {
         <CardDescription>
           {formatMinutes(group.charged_min)} charged today
           {group.mode === "shadow" && " · shadow mode"}
-          {group.earned_min > 0 && ` · ${formatMinutes(group.earned_min)} in earned breaks`}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         <QuotaSummary quota={group.quota} mode={group.mode} timeZone={timeZone} />
-        {e && (
-          <EnforcementPanel
-            enforcement={e}
-            timeZone={timeZone}
-            actions={
-              canEarn && (
-                <Button asChild size="sm">
-                  <Link to={`/practice?group=${String(group.group_id)}`}>Earn up to {group.reward.minutes} minutes</Link>
-                </Button>
-              )
-            }
-          />
-        )}
+        {e ? <EnforcementPanel enforcement={e} timeZone={timeZone} actions={earn} /> : earn}
         <Timeline
           dayStart={dayStart}
           dayEnd={dayEnd}

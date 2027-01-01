@@ -24,6 +24,7 @@ type Store interface {
 	DeviceOwners(ctx context.Context) (map[domain.DeviceID]domain.PersonID, error)
 	UsageMinutes(ctx context.Context, r domain.MinuteRange) ([]domain.UsageMinute, error)
 	ChargedMinutes(ctx context.Context, r domain.MinuteRange) ([]domain.ChargedMinute, error)
+	GrantsSince(ctx context.Context, since time.Time) ([]domain.Grant, error)
 	SaveRecompute(ctx context.Context, r store.Recomputed) error
 }
 
@@ -47,8 +48,9 @@ type pg struct {
 }
 
 // Recompute rewrites device outcomes and charged minutes in r and the
-// would-be blocks that start in (r.From, r.To]. now caps the quota
-// evaluation for ranges that reach into the present.
+// would-be blocks that start in (r.From, r.To] or earlier in the quota
+// period at the end of r, because a win ends a block that began long before
+// it. now caps the quota evaluation for ranges that reach into the present.
 func (l *Ledger) Recompute(ctx context.Context, r domain.MinuteRange, now domain.Minute) error {
 	groups, err := l.store.ListGroups(ctx)
 	if err != nil {
@@ -75,7 +77,7 @@ func (l *Ledger) Recompute(ctx context.Context, r domain.MinuteRange, now domain
 		return fmt.Errorf("load usage: %w", err)
 	}
 
-	out := store.Recomputed{Range: r, BlockStarts: domain.MinuteRange{From: r.From + 1, To: r.To + 1}}
+	out := store.Recomputed{Range: r}
 	active := map[pg][][]domain.Minute{}
 	for _, series := range splitSeries(usage) {
 		g, ok := byID[series[0].Group]
@@ -99,7 +101,12 @@ func (l *Ledger) Recompute(ctx context.Context, r domain.MinuteRange, now domain
 		}
 	}
 
-	history, err := l.chargedByKey(ctx, domain.MinuteRange{From: historyStart(groups, r.From), To: r.From})
+	start := historyStart(groups, r.From)
+	history, err := l.chargedByKey(ctx, domain.MinuteRange{From: start, To: r.From})
+	if err != nil {
+		return err
+	}
+	wins, err := l.winsByKey(ctx, start)
 	if err != nil {
 		return err
 	}
@@ -112,15 +119,19 @@ func (l *Ledger) Recompute(ctx context.Context, r domain.MinuteRange, now domain
 				out.Charged = append(out.Charged, domain.ChargedMinute{Person: p.ID, Group: g.ID, Minute: m})
 			}
 			all := slices.Concat(history[k], charged)
-			ev := quota.Evaluate(g.Quota, l.loc, all, evaluationStart(g.Quota, r.From), evalNow)
+			ev := quota.Evaluate(g.Quota, l.loc, all, wins[k], evaluationStart(g.Quota, r.From), evalNow)
+			w := store.BlockRewrite{Person: p.ID, Group: g.ID, Starts: domain.MinuteRange{
+				From: min(r.From+1, l.periodStart(g.Quota, evalNow)), To: r.To + 1,
+			}}
 			for _, b := range ev.Blocks {
-				if out.BlockStarts.Contains(b.Start) {
-					out.Blocks = append(out.Blocks, domain.WouldBeBlock{
+				if w.Starts.Contains(b.Start) {
+					w.Blocks = append(w.Blocks, domain.WouldBeBlock{
 						Person: p.ID, Group: g.ID, Start: b.Start, End: b.End,
-						UsedMin: b.UsedMin, LimitMin: g.Quota.LimitMin, Model: g.Quota.Model,
+						UsedMin: b.UsedMin, LimitMin: b.UsedMin, Model: g.Quota.Model,
 					})
 				}
 			}
+			out.Blocks = append(out.Blocks, w)
 		}
 	}
 	return l.store.SaveRecompute(ctx, out)
@@ -134,7 +145,7 @@ type State struct {
 }
 
 // States evaluates every person's quota for every group at now from the
-// stored charged minutes.
+// stored charged minutes and wins.
 func (l *Ledger) States(ctx context.Context, now domain.Minute) ([]State, error) {
 	groups, err := l.store.ListGroups(ctx)
 	if err != nil {
@@ -144,18 +155,33 @@ func (l *Ledger) States(ctx context.Context, now domain.Minute) ([]State, error)
 	if err != nil {
 		return nil, err
 	}
-	charged, err := l.chargedByKey(ctx, domain.MinuteRange{From: historyStart(groups, now), To: now + 1})
+	start := historyStart(groups, now)
+	charged, err := l.chargedByKey(ctx, domain.MinuteRange{From: start, To: now + 1})
+	if err != nil {
+		return nil, err
+	}
+	wins, err := l.winsByKey(ctx, start)
 	if err != nil {
 		return nil, err
 	}
 	var out []State
 	for _, p := range people {
 		for _, g := range groups {
-			ev := quota.Evaluate(g.Quota, l.loc, charged[pg{p.ID, g.ID}], evaluationStart(g.Quota, now), now)
+			k := pg{person: p.ID, group: g.ID}
+			ev := quota.Evaluate(g.Quota, l.loc, charged[k], wins[k], evaluationStart(g.Quota, now), now)
 			out = append(out, State{Person: p.ID, Group: g.ID, State: ev.State})
 		}
 	}
 	return out, nil
+}
+
+// periodStart is the earliest start of a block that a win at now can end:
+// in the same quota day, or a block length ago for a rolling quota.
+func (l *Ledger) periodStart(q domain.Quota, now domain.Minute) domain.Minute {
+	if q.Model == domain.QuotaRolling {
+		return now.Add(-q.BlockMin)
+	}
+	return quota.DayStart(q.ResetAt, l.loc, now)
 }
 
 // evaluationStart is where the quota replay begins for a range starting
@@ -188,6 +214,19 @@ func (l *Ledger) chargedByKey(ctx context.Context, r domain.MinuteRange) (map[pg
 	for _, c := range rows {
 		k := pg{person: c.Person, group: c.Group}
 		out[k] = append(out[k], c.Minute)
+	}
+	return out, nil
+}
+
+func (l *Ledger) winsByKey(ctx context.Context, since domain.Minute) (map[pg][]quota.Win, error) {
+	grants, err := l.store.GrantsSince(ctx, since.Time())
+	if err != nil {
+		return nil, fmt.Errorf("load grants: %w", err)
+	}
+	out := map[pg][]quota.Win{}
+	for _, g := range grants {
+		k := pg{person: g.Person, group: g.Group}
+		out[k] = append(out[k], quota.Win{At: domain.MinuteOf(g.CreatedAt), Minutes: g.Minutes})
 	}
 	return out, nil
 }

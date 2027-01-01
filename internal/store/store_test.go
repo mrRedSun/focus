@@ -245,7 +245,7 @@ func TestSaveRecomputeReplacesRangeAndPrune(t *testing.T) {
 	dev, _ := s.DeviceByKey(ctx, key)
 	save := func(r domain.MinuteRange, active []domain.Minute, blocks []domain.WouldBeBlock) {
 		t.Helper()
-		rc := Recomputed{Range: r, BlockStarts: r, Blocks: blocks}
+		rc := Recomputed{Range: r, Blocks: []BlockRewrite{{Person: alex.ID, Group: g, Starts: r, Blocks: blocks}}}
 		for _, a := range active {
 			rc.Outcomes = append(rc.Outcomes, domain.UsageMinute{Device: dev.ID, Group: g, Minute: a, Active: true})
 			rc.Charged = append(rc.Charged, domain.ChargedMinute{Person: alex.ID, Group: g, Minute: a})

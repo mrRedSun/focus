@@ -13,6 +13,7 @@ import (
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/game"
 	"github.com/mrRedSun/focus/internal/ledger"
+	"github.com/mrRedSun/focus/internal/quota"
 	"github.com/mrRedSun/focus/internal/store"
 )
 
@@ -114,6 +115,39 @@ func (f *gameFixture) win(t *testing.T, id string) AnswerResult {
 	}
 }
 
+// quota is the person's Reddit quota now.
+func (f *gameFixture) quota(t *testing.T) quota.State {
+	t.Helper()
+	states, err := f.led.States(context.Background(), domain.MinuteOf(f.now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range states {
+		if s.Person == f.person.ID && s.Group == f.reddit.ID {
+			return s.State
+		}
+	}
+	t.Fatal("no Reddit quota")
+	return quota.State{}
+}
+
+// charge lets a minute of Reddit pass.
+func (f *gameFixture) charge(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	f.now = f.now.Add(time.Minute)
+	m := domain.MinuteOf(f.now)
+	if err := f.s.CommitPoll(ctx, store.PollCommit{
+		Sightings: []domain.DeviceSighting{{Key: phoneKey, IP: phoneIP, At: f.now}},
+		Usage:     []domain.UsageDelta{{Device: phoneKey, Group: f.reddit.ID, Minute: m, Bytes: 400_000}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.led.Recompute(ctx, domain.MinuteRange{From: m - 60, To: m + 1}, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func groupPtr(id domain.GroupID) *domain.GroupID { return &id }
 
 func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
@@ -136,13 +170,13 @@ func TestWinningARewardedRoundLiftsTheBlock(t *testing.T) {
 	if res.Grant == nil || res.Round.Status != domain.RoundWon || res.Round.Answered != game.RoundSize+1 {
 		t.Fatalf("win = %+v", res)
 	}
-	if !res.Grant.Start.Equal(f.now) || !res.Grant.Until.Equal(f.now.Add(5*time.Minute)) {
-		t.Fatalf("grant = %+v, want 5 minutes from now", res.Grant)
+	if res.Grant.Minutes != 5 || !res.Grant.CreatedAt.Equal(f.now) {
+		t.Fatalf("grant = %+v, want 5 minutes won now", res.Grant)
 	}
 	if f.runner.kicks != 1 {
 		t.Fatalf("kicks = %d, want the block lifted at once", f.runner.kicks)
 	}
-	grants, _ := f.s.Grants(ctx, f.now)
+	grants, _ := f.s.GrantsSince(ctx, t0)
 	if len(grants) != 1 || grants[0].RoundID != v.ID {
 		t.Fatalf("grants = %+v", grants)
 	}
@@ -233,14 +267,14 @@ func TestCheatingAttemptsChangeNothing(t *testing.T) {
 	if _, err := f.g.Answer(ctx, v.ID, Answer{Seq: res.Round.Seq, Text: "1"}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("answer after the win: %v", err)
 	}
-	if grants, _ := f.s.Grants(ctx, f.now); len(grants) != 1 {
+	if grants, _ := f.s.GrantsSince(ctx, t0); len(grants) != 1 {
 		t.Fatalf("grants = %d", len(grants))
 	}
 	// The stored round cannot be answered twice at the store level either.
 	r, _ := f.s.GetRound(ctx, v.ID)
 	r.Status = domain.RoundActive
 	if _, err := f.s.SaveAnswer(ctx, store.AnswerCommit{Round: r, PrevSeq: r.Seq,
-		Grant: &domain.Grant{Person: f.person.ID, Group: f.reddit.ID, RoundID: v.ID, CreatedAt: f.now, Start: f.now, Until: f.now.Add(time.Hour)}}); !errors.Is(err, domain.ErrConflict) {
+		Grant: &domain.Grant{Person: f.person.ID, Group: f.reddit.ID, RoundID: v.ID, CreatedAt: f.now, Minutes: 5}}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("store replay: %v", err)
 	}
 }
@@ -313,7 +347,7 @@ func TestPracticeWithoutRewardIsAllowed(t *testing.T) {
 	}
 }
 
-func TestRewardCapAndBreaksInARow(t *testing.T) {
+func TestRewardCapAndWinsInARow(t *testing.T) {
 	f := newGameFixture(t)
 	ctx := context.Background()
 	f.reddit.Reward = domain.Reward{Minutes: 3, Rounds: 2}
@@ -321,10 +355,13 @@ func TestRewardCapAndBreaksInARow(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID).Grant
-	// A second win during the break starts where the first one ends.
+	// A second game can be won while the minutes of the first are unused.
 	second := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID).Grant
-	if first == nil || second == nil || !second.Start.Equal(first.Until) || second.Until.Sub(second.Start) != 3*time.Minute {
+	if first == nil || second == nil || first.Minutes != 3 || second.Minutes != 3 {
 		t.Fatalf("grants %+v %+v", first, second)
+	}
+	if q := f.quota(t); q.Blocked || q.EarnedMin != 6 || q.RemainingMin != 6 {
+		t.Fatalf("quota = %+v", q)
 	}
 	st, _ := f.g.Status(ctx, "multiplication", f.person.ID, groupPtr(f.reddit.ID))
 	if st.Eligibility.Rewardable || st.Eligibility.Reason != NoRewardCapReached || st.Eligibility.RoundsToday != 2 {
@@ -369,7 +406,7 @@ func TestTheStoreEnforcesTheCap(t *testing.T) {
 	next.Seq++
 	granted, err := f.s.SaveAnswer(ctx, store.AnswerCommit{
 		Round: next, PrevSeq: r.Seq, Fact: domain.FactStat{Game: "multiplication", Fact: "3x3"},
-		Grant:     &domain.Grant{Person: f.person.ID, Group: f.reddit.ID, RoundID: v.ID, CreatedAt: f.now, Start: f.now, Until: f.now.Add(time.Minute)},
+		Grant:     &domain.Grant{Person: f.person.ID, Group: f.reddit.ID, RoundID: v.ID, CreatedAt: f.now, Minutes: 1},
 		MaxGrants: 1, GrantsSince: t0.Add(-time.Hour),
 	})
 	if err != nil || granted {
@@ -377,32 +414,48 @@ func TestTheStoreEnforcesTheCap(t *testing.T) {
 	}
 }
 
-func TestGrantForCapsAtTheBlockEnd(t *testing.T) {
+// A win raises the allowance by its minutes: the block is gone, also an hour
+// later, and its record ends at the win. It returns with the last earned
+// minute that is charged.
+func TestEarnedMinutesAreUsedUpOnlyByChargedOnes(t *testing.T) {
 	f := newGameFixture(t)
-	reset := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
-	f.now = reset.Add(-90 * time.Second)
-	// The quota is still used up just before the reset (the fixture's
-	// minutes count for the day that ends at 03:00 UTC).
-	r := domain.GameRound{ID: "r", Person: f.person.ID, Group: groupPtr(f.reddit.ID)}
-	g, _, reason, err := f.g.grantFor(context.Background(), r, game.MaxStars(), f.now)
-	if err != nil || g == nil || reason != "" {
-		t.Fatalf("grant %+v reason %q err %v", g, reason, err)
+	ctx := context.Background()
+	f.now = t0.Add(3 * time.Hour)
+	res := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID)
+	if res.Grant == nil {
+		t.Fatalf("no grant: %q", res.NoReward)
 	}
-	if !g.Until.Equal(reset) {
-		t.Fatalf("until = %v, want the reset %v", g.Until, reset)
+	won := domain.MinuteOf(f.now)
+	blocks, err := f.s.Blocks(ctx, domain.MinuteRange{From: won - 600, To: won + 600})
+	if err != nil || len(blocks) != 1 || blocks[0].End != won {
+		t.Fatalf("recorded blocks = %+v %v, want one that ends at the win", blocks, err)
+	}
+	f.now = f.now.Add(time.Hour)
+	if q := f.quota(t); q.Blocked || q.AllowanceMin() != 35 || q.RemainingMin != 5 {
+		t.Fatalf("an hour later = %+v", q)
+	}
+	for i := 1; i <= 5; i++ {
+		f.charge(t)
+		if q := f.quota(t); q.Blocked != (i == 5) || q.RemainingMin != 5-i {
+			t.Fatalf("after %d more minutes = %+v", i, q)
+		}
 	}
 }
 
-func TestEarnedMinutes(t *testing.T) {
-	start := time.Date(2026, 12, 21, 20, 0, 30, 0, time.UTC)
-	grants := []domain.Grant{{Person: 1, Group: 1, Start: start, Until: start.Add(3 * time.Minute)}}
-	m := domain.MinuteOf(start)
-	mins := []domain.Minute{m - 1, m, m + 1, m + 2, m + 3, m + 4}
-	// 20:00, 20:01, 20:02 and 20:03 start before 20:03:30.
-	if got := earnedMinutes(mins, grants, 1, 1); got != 4 {
-		t.Fatalf("earned = %d", got)
+// A game won in the last minute before the reset (03:00 UTC) counts for the
+// day that ends, and the next one starts with the plain limit.
+func TestAWinJustBeforeTheResetStaysInItsDay(t *testing.T) {
+	f := newGameFixture(t)
+	reset := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
+	f.now = reset.Add(-30 * time.Second)
+	if res := f.win(t, f.start(t, groupPtr(f.reddit.ID)).ID); res.Grant == nil || res.Grant.Minutes != 5 || !f.now.Before(reset) {
+		t.Fatalf("win = %+v at %v", res.Grant, f.now)
 	}
-	if earnedMinutes(mins, grants, 2, 1) != 0 || earnedMinutes(mins, grants, 1, 2) != 0 {
-		t.Fatal("another person's or group's grant counted")
+	if q := f.quota(t); q.Blocked || q.EarnedMin != 5 {
+		t.Fatalf("before the reset = %+v", q)
+	}
+	f.now = reset
+	if q := f.quota(t); q.Blocked || q.EarnedMin != 0 || q.AllowanceMin() != 30 || q.UsedMin != 0 {
+		t.Fatalf("after the reset = %+v", q)
 	}
 }
