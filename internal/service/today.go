@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/enforce"
@@ -51,9 +50,6 @@ type GroupToday struct {
 	Enforcement *enforce.BlockView
 	// Status is the latest apply's outcome (for its error message).
 	Status domain.EnforcementStatus
-	// EarnedMin is the charged minutes that fell into earned breaks; they
-	// count like any other minute and are shown apart.
-	EarnedMin int
 }
 
 // Today is the person's current day.
@@ -89,10 +85,6 @@ func (d *Dashboard) Today(ctx context.Context, person domain.PersonID) (Today, e
 	if err != nil {
 		return Today{}, err
 	}
-	grants, err := d.store.GrantsOverlapping(ctx, day.Range.From.Time(), day.Range.To.Time())
-	if err != nil {
-		return Today{}, err
-	}
 
 	var view enforce.View
 	if d.enforcement != nil {
@@ -101,11 +93,6 @@ func (d *Dashboard) Today(ctx context.Context, person domain.PersonID) (Today, e
 	out := Today{Person: p, Day: day, Now: now}
 	for _, g := range groups {
 		gt := GroupToday{Group: g, Status: view.Status}
-		for i, b := range view.Blocks {
-			if b.Person == person && b.Group == g.ID && g.Mode == domain.ModeEnforce {
-				gt.Enforcement = &view.Blocks[i]
-			}
-		}
 		var mins []domain.Minute
 		for _, c := range charged {
 			if c.Person == person && c.Group == g.ID {
@@ -113,10 +100,18 @@ func (d *Dashboard) Today(ctx context.Context, person domain.PersonID) (Today, e
 			}
 		}
 		gt.ChargedMin, gt.Charged = len(mins), spans(mins)
-		gt.EarnedMin = earnedMinutes(mins, grants, person, g.ID)
 		for _, st := range states {
 			if st.Person == person && st.Group == g.ID {
 				gt.Quota = st.State
+			}
+		}
+		// The runner's picture is a moment old: right after a win it can
+		// still hold the block.
+		if gt.Quota.Blocked && g.Mode == domain.ModeEnforce {
+			for i, b := range view.Blocks {
+				if b.Person == person && b.Group == g.ID {
+					gt.Enforcement = &view.Blocks[i]
+				}
 			}
 		}
 		for _, b := range blocks {
@@ -150,20 +145,4 @@ func deviceToday(dev domain.Device, g domain.GroupID, usage []domain.UsageMinute
 	}
 	dt.Active = spans(active)
 	return dt
-}
-
-// earnedMinutes counts the minutes that start inside one of the person's
-// grants for the group.
-func earnedMinutes(mins []domain.Minute, grants []domain.Grant, person domain.PersonID, group domain.GroupID) int {
-	n := 0
-	for _, m := range mins {
-		t := m.Time()
-		for _, g := range grants {
-			if g.Person == person && g.Group == group && !t.Before(g.Start.Truncate(time.Minute)) && t.Before(g.Until) {
-				n++
-				break
-			}
-		}
-	}
-	return n
 }

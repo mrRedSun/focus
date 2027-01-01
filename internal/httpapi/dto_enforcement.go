@@ -7,14 +7,8 @@ import (
 	"github.com/mrRedSun/focus/internal/enforce"
 )
 
-type exceptionDTO struct {
-	Kind  enforce.ExceptionKind `json:"kind"`
-	Start string                `json:"start"`
-	Until string                `json:"until"`
-}
-
 // enforcementDTO is the router's state of a person's current block of an
-// enforced group. Status is what the plan does (blocking, excepted,
+// enforced group. Status is what the plan does (blocking,
 // no_addresses, no_devices, truncated); Router says whether the router
 // confirmed it (applied) or not (pending, failed, unavailable). Only
 // applied_addresses were confirmed by the router.
@@ -27,7 +21,6 @@ type enforcementDTO struct {
 	Addresses        []string            `json:"addresses"`
 	AppliedAddresses []string            `json:"applied_addresses"`
 	Devices          int                 `json:"devices"`
-	Exception        *exceptionDTO       `json:"exception"`
 	LastError        string              `json:"last_error"`
 }
 
@@ -44,9 +37,6 @@ func toEnforcement(b *enforce.BlockView, st domain.EnforcementStatus) *enforceme
 	}
 	for _, a := range b.Applied {
 		out.AppliedAddresses = append(out.AppliedAddresses, a.String())
-	}
-	if b.Exception != nil {
-		out.Exception = &exceptionDTO{Kind: b.Exception.Kind, Start: b.Exception.Start.UTC().Format(time.RFC3339), Until: b.Exception.Until.UTC().Format(time.RFC3339)}
 	}
 	if b.Router == enforce.RouterFailed || b.Router == enforce.RouterUnavailable {
 		out.LastError = st.LastError

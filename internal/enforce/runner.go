@@ -19,8 +19,7 @@ import (
 type Store interface {
 	ListGroups(ctx context.Context) ([]domain.Group, error)
 	ListDevices(ctx context.Context) ([]domain.Device, error)
-	Grants(ctx context.Context, at time.Time) ([]domain.Grant, error)
-	RecordEnforcedBlocks(ctx context.Context, blocks []domain.EnforcedBlock) error
+	RecordEnforcedBlocks(ctx context.Context, blocks []domain.EnforcedBlock, now domain.Minute) error
 	EnforcementStatus(ctx context.Context) (domain.EnforcementStatus, error)
 	SaveEnforcementStatus(ctx context.Context, st domain.EnforcementStatus) error
 }
@@ -132,8 +131,8 @@ func NewRunner(s Store, q Quotas, a Addresses, r router.Enforcer, settings Setti
 	}
 }
 
-// Kick asks for a sync as soon as possible (a quota, earned break, device
-// or group changed). It never blocks.
+// Kick asks for a sync as soon as possible (a quota, earned minutes, a
+// device or group changed). It never blocks.
 func (r *Runner) Kick() {
 	select {
 	case r.kick <- struct{}{}:
@@ -141,8 +140,8 @@ func (r *Runner) Kick() {
 	}
 }
 
-// Run syncs on every kick, when the plan changes by itself (an exception or
-// a block ends) and at least every Interval, until ctx is done.
+// Run syncs on every kick, when the plan changes by itself (a block
+// ends) and at least every Interval, until ctx is done.
 func (r *Runner) Run(ctx context.Context) {
 	timer := time.NewTimer(r.settings.Interval)
 	defer timer.Stop()
@@ -203,8 +202,8 @@ func (r *Runner) Sync(ctx context.Context) (time.Time, error) {
 	r.mu.Lock()
 	r.plan, r.planned = plan, true
 	if len(plan.Elements) == 0 && !r.mayHold {
-		// The router holds nothing and nothing is wanted: lifted and
-		// unmatched blocks are as the plan says without an apply.
+		// The router holds nothing and nothing is wanted: unmatched
+		// blocks are as the plan says without an apply.
 		clear(r.confirmed)
 		for _, b := range plan.Blocks {
 			r.confirmed[pgKey{b.Person, b.Group}] = confirmation{status: b.Status, at: now}
@@ -286,7 +285,7 @@ func (r *Runner) record(ctx context.Context, plan Plan, at time.Time, res router
 			})
 		}
 	}
-	if err := r.store.RecordEnforcedBlocks(ctx, blocks); err != nil {
+	if err := r.store.RecordEnforcedBlocks(ctx, blocks, domain.MinuteOf(at)); err != nil {
 		r.log.Error("record enforced blocks", "err", err)
 	}
 }
@@ -304,10 +303,6 @@ func (r *Runner) input(ctx context.Context, now time.Time, addrs map[domain.Grou
 	if err != nil {
 		return Input{}, fmt.Errorf("load devices: %w", err)
 	}
-	grants, err := r.store.Grants(ctx, now)
-	if err != nil {
-		return Input{}, fmt.Errorf("load grants: %w", err)
-	}
 	in := Input{Now: now, Groups: groups, Addresses: addrs, Refresh: r.settings.Refresh}
 	for _, s := range states {
 		in.States = append(in.States, QuotaState{Person: s.Person, Group: s.Group, State: s.State})
@@ -316,9 +311,6 @@ func (r *Runner) input(ctx context.Context, now time.Time, addrs map[domain.Grou
 		if d.PersonID != nil && !d.Ignored {
 			in.Devices = append(in.Devices, Device{ID: d.ID, Person: *d.PersonID, Key: d.Key})
 		}
-	}
-	for _, g := range grants {
-		in.Exceptions = append(in.Exceptions, Exception{Person: g.Person, Group: g.Group, Kind: ExceptionEarned, Start: g.Start, Until: g.Until})
 	}
 	return in, nil
 }

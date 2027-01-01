@@ -439,10 +439,10 @@ func TestGroupMode(t *testing.T) {
 	}
 }
 
-// A blocked person has no endpoint to lift the block with: the former
-// unblock route is an ordinary unknown one, also for an admin.
-func TestNoUnblockEndpoint(t *testing.T) {
-	h, s := newHandlerWith(t, []string{"alex"})
+// blockedSam adds a person who used 40 minutes of the enforced group 1 (30
+// a day), the last of them a minute before t0.
+func blockedSam(t *testing.T, s *store.Store) domain.Person {
+	t.Helper()
 	ctx := context.Background()
 	p, _ := s.CreatePerson(ctx, "Sam", t0)
 	key := domain.DeviceKey{Kind: domain.DeviceWiFi, Ident: "02:00:00:00:00:01"}
@@ -465,6 +465,62 @@ func TestNoUnblockEndpoint(t *testing.T) {
 	if err := ledger.New(s, time.UTC).Recompute(ctx, domain.MinuteRange{From: m - 120, To: m + 1}, m); err != nil {
 		t.Fatal(err)
 	}
+	return p
+}
+
+// After a win the page gets the raised allowance, no block, and the record
+// of a block that ended; nothing says when the minutes would end.
+func TestTodayAfterAWin(t *testing.T) {
+	h, s := newHandler(t)
+	ctx := context.Background()
+	p := blockedSam(t, s)
+	group := domain.GroupID(1)
+	r := domain.GameRound{
+		ID: "a1", Person: p.ID, Group: &group, Game: "flags", Status: domain.RoundActive, Rewarded: true,
+		StartedAt: t0, ExpiresAt: t0.Add(time.Hour), AskedAt: t0, Seq: 1, State: []byte("{}"),
+	}
+	if err := s.CreateRound(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r.Status, r.FinishedAt = domain.RoundWon, t0
+	if ok, err := s.SaveAnswer(ctx, store.AnswerCommit{
+		Round: r, PrevSeq: 1, Fact: domain.FactStat{Game: "flags", Fact: "FR", LastAt: t0},
+		Grant: &domain.Grant{Person: p.ID, Group: group, RoundID: r.ID, CreatedAt: t0, Minutes: 4},
+	}); err != nil || !ok {
+		t.Fatalf("grant: %v %v", ok, err)
+	}
+	m := domain.MinuteOf(t0)
+	if err := ledger.New(s, time.UTC).Recompute(ctx, domain.MinuteRange{From: m, To: m + 1}, m); err != nil {
+		t.Fatal(err)
+	}
+	w, today := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/today?person=%d", p.ID)})
+	g := today["groups"].([]any)[0].(map[string]any)
+	q := g["quota"].(map[string]any)
+	for k, v := range map[string]any{
+		"limit_min": 30.0, "earned_min": 4.0, "allowance_min": 34.0, "used_min": 30.0, "remaining_min": 4.0,
+		"limit_used": true, "would_block": false, "blocked_until": nil,
+	} {
+		if q[k] != v {
+			t.Errorf("%s = %v, want %v", k, q[k], v)
+		}
+	}
+	blocks := g["would_be_blocks"].([]any)
+	if w.Code != 200 || g["charged_min"] != 40.0 || g["enforcement"] != nil || len(blocks) != 1 ||
+		blocks[0].(map[string]any)["end"] != t0.UTC().Format(time.RFC3339) {
+		t.Fatalf("today = %d %v", w.Code, g)
+	}
+	_, ov := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/games?person=%d&group=1", p.ID)})
+	if e := ov["eligibility"].(map[string]any); e["rewardable"] != true || e["rounds_today"] != 1.0 || e["blocked_until"] != nil {
+		t.Fatalf("eligibility = %v", e)
+	}
+}
+
+// A blocked person has no endpoint to lift the block with: the former
+// unblock route is an ordinary unknown one, also for an admin.
+func TestNoUnblockEndpoint(t *testing.T) {
+	h, s := newHandlerWith(t, []string{"alex"})
+	ctx := context.Background()
+	p := blockedSam(t, s)
 	todayPath := fmt.Sprintf("/api/today?person=%d", p.ID)
 	w, today := do(t, h, req{method: "GET", path: todayPath})
 	groups := today["groups"].([]any)
@@ -482,7 +538,7 @@ func TestNoUnblockEndpoint(t *testing.T) {
 	if w, _ := do(t, h, req{method: "GET", path: todayPath}); w.Body.String() != before {
 		t.Fatalf("today changed: %s", w.Body)
 	}
-	if grants, err := s.Grants(ctx, t0); err != nil || len(grants) != 0 {
+	if grants, err := s.GrantsSince(ctx, time.Unix(0, 0)); err != nil || len(grants) != 0 {
 		t.Fatalf("grants = %+v %v", grants, err)
 	}
 
@@ -621,7 +677,7 @@ func TestGameEndpoints(t *testing.T) {
 	}
 	w, today := do(t, h, req{method: "GET", path: fmt.Sprintf("/api/today?person=%d", p.ID)})
 	g := today["groups"].([]any)[0].(map[string]any)
-	if w.Code != 200 || g["earned_min"] != 0.0 || g["reward"].(map[string]any)["minutes"] != 5.0 {
+	if w.Code != 200 || g["quota"].(map[string]any)["earned_min"] != 0.0 || g["reward"].(map[string]any)["minutes"] != 5.0 {
 		t.Fatalf("today = %d %v", w.Code, g)
 	}
 }
@@ -782,7 +838,7 @@ func TestClockAndScore(t *testing.T) {
 	if !returned {
 		t.Fatal("the missed question did not come back")
 	}
-	has(res["result"].(map[string]any), map[string]any{"score": 1700.0, "max_score": 1800.0, "stars": 5.0, "max_stars": 5.0, "earned_seconds": 0.0})
+	has(res["result"].(map[string]any), map[string]any{"score": 1700.0, "max_score": 1800.0, "stars": 5.0, "max_stars": 5.0, "earned_min": 0.0})
 	has(res["round"].(map[string]any), map[string]any{"status": "won", "stage": 3.0, "limit_ms": nil, "full_speed_ms": nil, "remaining_ms": nil, "score": 1700.0})
 
 	_, flags := do(t, h, req{method: "POST", path: "/api/games/flags/rounds", body: body})
@@ -792,5 +848,5 @@ func TestClockAndScore(t *testing.T) {
 	if len(steps) != 5 {
 		t.Fatalf("stars = %v", steps)
 	}
-	has(steps[3].(map[string]any), map[string]any{"stars": 4.0, "min_percent": 70.0, "seconds": 240.0})
+	has(steps[3].(map[string]any), map[string]any{"stars": 4.0, "min_percent": 70.0, "minutes": 4.0})
 }

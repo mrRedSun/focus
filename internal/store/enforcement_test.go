@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -139,12 +140,12 @@ func TestEnforcedBlocksAndStatus(t *testing.T) {
 	}
 	start := domain.MinuteOf(t0)
 	b := domain.EnforcedBlock{Person: p.ID, Group: groups[0].ID, Start: start, End: start + 60, FirstApplied: t0, LastApplied: t0, Addresses: 4, Devices: 2}
-	if err := s.RecordEnforcedBlocks(ctx, []domain.EnforcedBlock{b}); err != nil {
+	if err := s.RecordEnforcedBlocks(ctx, []domain.EnforcedBlock{b}, start); err != nil {
 		t.Fatal(err)
 	}
 	later := b
 	later.FirstApplied, later.LastApplied, later.Addresses = t0.Add(time.Minute), t0.Add(time.Minute), 5
-	if err := s.RecordEnforcedBlocks(ctx, []domain.EnforcedBlock{later}); err != nil {
+	if err := s.RecordEnforcedBlocks(ctx, []domain.EnforcedBlock{later}, start+1); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.EnforcedBlocks(ctx, domain.MinuteRange{From: start, To: start + 1})
@@ -152,6 +153,24 @@ func TestEnforcedBlocksAndStatus(t *testing.T) {
 	want.LastApplied, want.Addresses = later.LastApplied, 5
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("enforced = %+v %v, want %+v", got, err, want)
+	}
+
+	// Once the router no longer holds it, it is over; blocking again later
+	// the same day is another block.
+	if err := s.RecordEnforcedBlocks(ctx, nil, start+10); err != nil {
+		t.Fatal(err)
+	}
+	again := b
+	again.Start = start + 20
+	for _, at := range []domain.Minute{start + 20, start + 21} {
+		if err := s.RecordEnforcedBlocks(ctx, []domain.EnforcedBlock{again}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = s.EnforcedBlocks(ctx, domain.MinuteRange{From: start, To: start + 60})
+	want.End = start + 10
+	if err != nil || !slices.Equal(got, []domain.EnforcedBlock{want, again}) {
+		t.Fatalf("enforced = %+v %v, want %+v and %+v", got, err, want, again)
 	}
 
 	st := domain.EnforcementStatus{State: domain.ApplyFailed, LastAttemptAt: t0, LastSuccessAt: t0.Add(-time.Minute), LastError: "nft failed", LANElements: 4, WGElements: 1}

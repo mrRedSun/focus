@@ -97,7 +97,8 @@ func StarsFor(score, maxScore int) int {
 	return n
 }
 
-// Earned is the part of a reward the stars give: each an equal share.
-func Earned(stars int, reward time.Duration) time.Duration {
-	return reward * time.Duration(stars) / time.Duration(MaxStars())
+// Earned is the whole minutes of a reward the stars give: each star an equal
+// share, rounded up, because only whole minutes are charged.
+func Earned(stars, rewardMin int) int {
+	return (rewardMin*stars + MaxStars() - 1) / MaxStars()
 }

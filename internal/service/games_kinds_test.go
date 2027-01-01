@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/mrRedSun/focus/internal/domain"
 	"github.com/mrRedSun/focus/internal/game"
@@ -13,7 +12,7 @@ import (
 
 var gameNames = []string{"multiplication", "flags", "capitals", "mixed"}
 
-// Every game earns the same break.
+// Every game earns the same minutes.
 func TestEveryGameGivesTheSameGrant(t *testing.T) {
 	for _, name := range gameNames {
 		t.Run(name, func(t *testing.T) {
@@ -24,7 +23,7 @@ func TestEveryGameGivesTheSameGrant(t *testing.T) {
 				t.Fatalf("round = %+v", v)
 			}
 			res := f.win(t, v.ID)
-			if res.Grant == nil || !res.Grant.Start.Equal(f.now) || !res.Grant.Until.Equal(f.now.Add(5*time.Minute)) || f.runner.kicks != 1 {
+			if res.Grant == nil || res.Grant.Minutes != 5 || f.runner.kicks != 1 {
 				t.Fatalf("grant = %+v, %d kicks", res.Grant, f.runner.kicks)
 			}
 			over := res.Round

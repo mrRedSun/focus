@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -96,12 +97,53 @@ func TestMigrationRemovesUnblocksFromAPopulatedDatabase(t *testing.T) {
 		if f, err := s.FactStats(ctx, 1, "multiplication"); err != nil || len(f) != 1 || f[0].Attempts != 2 {
 			t.Fatalf("facts %+v %v", f, err)
 		}
-		if g, err := s.Grants(ctx, time.Unix(6200, 0)); err != nil || len(g) != 1 || g[0].RoundID != "a1" {
+		if g, err := s.GrantsSince(ctx, time.Unix(6100, 0)); err != nil || len(g) != 1 || g[0].RoundID != "a1" {
 			t.Fatalf("grants %+v %v", g, err)
 		}
 		var left int
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'unblocks%'`).Scan(&left); err != nil || left != 0 {
 			t.Fatalf("unblocks objects left: %d %v", left, err)
+		}
+		_ = s.Close()
+	}
+}
+
+// Grants of a schema-10 database were breaks with a start and an end. They
+// become minutes, whether the break is over or not; a part of a minute
+// counts as one. Who won what and when stays, also the old times.
+func TestMigrationTurnsBreaksIntoMinutes(t *testing.T) {
+	ctx := context.Background()
+	path := schemaAt(t, 10, schema5Groups,
+		`INSERT INTO people (id, name, created_at) VALUES (1, 'Sam', 0), (2, 'Kim', 0)`,
+		`INSERT INTO would_be_blocks (person_id, group_id, start_min, end_min, used_min, limit_min, model) VALUES (1, 1, 100, 200, 30, 30, 'daily')`,
+		`INSERT INTO grants (id, person_id, group_id, round_id, created_at, start, until) VALUES
+			(3, 1, 1, 'a1', 6100, 6100, 6400),
+			(4, 1, 1, 'a2', 6200, 6400, 6460),
+			(7, 2, 2, 'a3', 6300, 6300, 6390)`,
+	)
+	for range 2 { // the second open must not change anything again
+		s, err := Open(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GrantsSince(ctx, time.Unix(0, 0))
+		want := []domain.Grant{
+			{ID: 3, Person: 1, Group: 1, RoundID: "a1", CreatedAt: time.Unix(6100, 0).UTC(), Minutes: 5},
+			{ID: 4, Person: 1, Group: 1, RoundID: "a2", CreatedAt: time.Unix(6200, 0).UTC(), Minutes: 1},
+			{ID: 7, Person: 2, Group: 2, RoundID: "a3", CreatedAt: time.Unix(6300, 0).UTC(), Minutes: 2},
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("grants = %+v %v, want %+v", got, err, want)
+		}
+		var start, until int64
+		if err := s.db.QueryRowContext(ctx, `SELECT old_start, old_until FROM grants WHERE id = 4`).Scan(&start, &until); err != nil || start != 6400 || until != 6460 {
+			t.Fatalf("old times = %d %d %v", start, until, err)
+		}
+		if b, err := s.Blocks(ctx, domain.MinuteRange{From: 0, To: 1000}); err != nil || len(b) != 1 || b[0].End != 200 {
+			t.Fatalf("recorded blocks = %+v %v", b, err)
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO grants (person_id, group_id, round_id, created_at, minutes) VALUES (1, 1, 'a1', 1, 1)`); !isUniqueViolation(err) {
+			t.Fatalf("a second grant for a round: %v", err)
 		}
 		_ = s.Close()
 	}
@@ -133,7 +175,7 @@ func TestRoundsGrantsAndFacts(t *testing.T) {
 
 	next := got
 	next.Seq, next.State, next.Status, next.FinishedAt = 2, []byte(`{"seq":2}`), domain.RoundWon, t0.Add(time.Minute)
-	grant := &domain.Grant{Person: p.ID, Group: groups[0].ID, RoundID: "a1", CreatedAt: t0, Start: t0, Until: t0.Add(3 * time.Minute)}
+	grant := &domain.Grant{Person: p.ID, Group: groups[0].ID, RoundID: "a1", CreatedAt: t0, Minutes: 3}
 	fact := domain.FactStat{Game: "multiplication", Fact: "3x7", Attempts: 1, Streak: 1, TotalMS: 2000, LastAt: t0}
 	granted, err := s.SaveAnswer(ctx, AnswerCommit{Round: next, PrevSeq: 1, Fact: fact, Grant: grant, MaxGrants: 1, GrantsSince: t0.Add(-time.Hour)})
 	if err != nil || !granted {
@@ -150,12 +192,17 @@ func TestRoundsGrantsAndFacts(t *testing.T) {
 	if err != nil || len(facts) != 1 || facts[0] != fact {
 		t.Fatalf("facts = %+v %v", facts, err)
 	}
-	grants, err := s.Grants(ctx, t0.Add(time.Minute))
-	if err != nil || len(grants) != 1 || grants[0].RoundID != "a1" || !grants[0].Until.Equal(t0.Add(3*time.Minute)) {
+	grants, err := s.GrantsSince(ctx, t0)
+	if err != nil || len(grants) != 1 || grants[0].ID == 0 {
 		t.Fatalf("grants = %+v %v", grants, err)
 	}
-	if over, _ := s.GrantsOverlapping(ctx, t0.Add(3*time.Minute), t0.Add(time.Hour)); len(over) != 0 {
-		t.Fatalf("overlapping after its end: %+v", over)
+	want := *grant
+	want.ID = grants[0].ID
+	if grants[0] != want {
+		t.Fatalf("grant = %+v, want %+v", grants[0], want)
+	}
+	if later, _ := s.GrantsSince(ctx, t0.Add(time.Second)); len(later) != 0 {
+		t.Fatalf("grants of later = %+v", later)
 	}
 	if n, _ := s.CountGrants(ctx, p.ID, groups[0].ID, t0); n != 1 {
 		t.Fatalf("count = %d", n)

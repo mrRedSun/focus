@@ -134,8 +134,8 @@ func (s *Store) SaveAnswer(ctx context.Context, c AnswerCommit) (granted bool, e
 				return nil
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO grants (person_id, group_id, round_id, created_at, start, until) VALUES (?, ?, ?, ?, ?, ?)`,
-			g.Person, g.Group, g.RoundID, g.CreatedAt.Unix(), g.Start.Unix(), g.Until.Unix()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO grants (person_id, group_id, round_id, created_at, minutes) VALUES (?, ?, ?, ?, ?)`,
+			g.Person, g.Group, g.RoundID, g.CreatedAt.Unix(), g.Minutes); err != nil {
 			return err
 		}
 		granted = true
@@ -166,40 +166,25 @@ func (s *Store) FactStats(ctx context.Context, person domain.PersonID, game stri
 	return out, rows.Err()
 }
 
-func scanGrants(rows *sql.Rows) ([]domain.Grant, error) {
+// GrantsSince returns the grants won at or after since, by time.
+func (s *Store) GrantsSince(ctx context.Context, since time.Time) ([]domain.Grant, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, person_id, group_id, round_id, created_at, minutes FROM grants WHERE created_at >= ? ORDER BY created_at, id`, since.Unix())
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	var out []domain.Grant
 	for rows.Next() {
 		var g domain.Grant
-		var created, start, until int64
-		if err := rows.Scan(&g.ID, &g.Person, &g.Group, &g.RoundID, &created, &start, &until); err != nil {
+		var created int64
+		if err := rows.Scan(&g.ID, &g.Person, &g.Group, &g.RoundID, &created, &g.Minutes); err != nil {
 			return nil, err
 		}
-		g.CreatedAt, g.Start, g.Until = unixOrZero(created), unixOrZero(start), unixOrZero(until)
+		g.CreatedAt = unixOrZero(created)
 		out = append(out, g)
 	}
 	return out, rows.Err()
-}
-
-const grantColumns = `id, person_id, group_id, round_id, created_at, start, until`
-
-// Grants returns the grants that last beyond at, by start.
-func (s *Store) Grants(ctx context.Context, at time.Time) ([]domain.Grant, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+grantColumns+` FROM grants WHERE until > ? ORDER BY start, id`, at.Unix())
-	if err != nil {
-		return nil, err
-	}
-	return scanGrants(rows)
-}
-
-// GrantsOverlapping returns the grants overlapping [from, to), by start.
-func (s *Store) GrantsOverlapping(ctx context.Context, from, to time.Time) ([]domain.Grant, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+grantColumns+` FROM grants WHERE start < ? AND until > ? ORDER BY start, id`,
-		to.Unix(), from.Unix())
-	if err != nil {
-		return nil, err
-	}
-	return scanGrants(rows)
 }
 
 // CountGrants counts a person's grants for a group created since since.

@@ -25,7 +25,6 @@ const RoundLifetime = game.Lifetime
 type GameStore interface {
 	GetGroup(ctx context.Context, id domain.GroupID) (domain.Group, error)
 	PersonExists(ctx context.Context, id domain.PersonID) (bool, error)
-	Grants(ctx context.Context, at time.Time) ([]domain.Grant, error)
 	CountGrants(ctx context.Context, person domain.PersonID, group domain.GroupID, since time.Time) (int, error)
 	CreateRound(ctx context.Context, r domain.GameRound) error
 	GetRound(ctx context.Context, id string) (domain.GameRound, error)
@@ -36,18 +35,24 @@ type GameStore interface {
 	FactStats(ctx context.Context, person domain.PersonID, game string) ([]domain.FactStat, error)
 }
 
+// Accounts evaluates quotas and rewrites the recorded blocks (the ledger).
+type Accounts interface {
+	QuotaStates
+	Recompute(ctx context.Context, r domain.MinuteRange, now domain.Minute) error
+}
+
 // Kicker asks the enforcement runner for a sync.
 type Kicker interface{ Kick() }
 
 // Games runs practice rounds. The server picks the questions and checks
 // every answer and its time; the browser only sees the current question. A
-// finished round that was started during a block of an enforced group lifts
-// that block for the part of the group's reward minutes its score gives (an
-// exception to the block, never past its end), at most the group's rounds
-// per quota day.
+// finished round that was started while the limit of an enforced group was
+// used adds the part of the group's reward minutes its score gives to the
+// person's allowance, at most the group's rounds per quota day. That lifts
+// the block until they are used.
 type Games struct {
 	store  GameStore
-	quotas QuotaStates
+	ledger Accounts
 	runner Kicker
 	games  []game.Game // in display order
 	loc    *time.Location
@@ -59,18 +64,17 @@ type Games struct {
 }
 
 // NewGames returns the games service; seed seeds the question choice.
-func NewGames(s GameStore, q QuotaStates, r Kicker, games []game.Game, loc *time.Location, log *slog.Logger,
+func NewGames(s GameStore, l Accounts, r Kicker, games []game.Game, loc *time.Location, log *slog.Logger,
 	now func() time.Time, seed uint64) *Games {
-	return &Games{store: s, quotas: q, runner: r, games: games, loc: loc, log: log, now: now, rng: mrand.New(mrand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
+	return &Games{store: s, ledger: l, runner: r, games: games, loc: loc, log: log, now: now, rng: mrand.New(mrand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
 }
 
 // Why a round would earn nothing.
 const (
 	NoRewardNoGroup    = "no_group"    // practice without a group
 	NoRewardShadow     = "shadow"      // the group is not enforced
-	NoRewardNotBlocked = "not_blocked" // the quota is not used up
+	NoRewardNotBlocked = "not_blocked" // the limit is not used up
 	NoRewardCapReached = "cap_reached" // the rewarded rounds of the day are used
-	NoRewardBlockEnds  = "block_ends"  // the block ends before the reward would start
 	NoRewardLowScore   = "low_score"   // the score gives no star
 )
 
@@ -85,21 +89,19 @@ type Eligibility struct {
 	// RoundsToday counts the rounds that earned something.
 	RoundsToday int
 	// MaxRounds is 0 for no limit.
-	MaxRounds    int
+	MaxRounds int
+	// BlockedUntil is zero while earned minutes are left.
 	BlockedUntil time.Time
 	// dayStart is where the rewarded rounds of the day are counted from.
 	dayStart time.Time
-	// breaksEnd is when the person's earned breaks for the group (running
-	// or queued) end, or now without any: where a new break would start.
-	breaksEnd time.Time
 }
 
 // StarReward is what a number of stars takes and gives.
 type StarReward struct {
 	Stars      int
 	MinPercent int
-	// Break is the whole break for that many stars, 0 without a group.
-	Break time.Duration
+	// Minutes is all that many stars earn, 0 without a group.
+	Minutes int
 }
 
 // Stars lists the steps to the whole reward, also when the round earns
@@ -107,12 +109,10 @@ type StarReward struct {
 func (e Eligibility) Stars() []StarReward {
 	var out []StarReward
 	for i, p := range game.StarPercents() {
-		out = append(out, StarReward{Stars: i + 1, MinPercent: p, Break: game.Earned(i+1, e.reward())})
+		out = append(out, StarReward{Stars: i + 1, MinPercent: p, Minutes: game.Earned(i+1, e.RewardMin)})
 	}
 	return out
 }
-
-func (e Eligibility) reward() time.Duration { return time.Duration(e.RewardMin) * time.Minute }
 
 // RoundView is what the browser may know about a round.
 type RoundView struct {
@@ -195,7 +195,7 @@ type AnswerResult struct {
 	Round       RoundView
 	// Result is set when the answer finished the round.
 	Result *RoundResult
-	// Grant is set when the finished round lifted the block.
+	// Grant is set when the finished round earned minutes.
 	Grant *domain.Grant
 	// NoReward explains a finished rewarded round that earned nothing.
 	NoReward string
@@ -207,8 +207,6 @@ type RoundResult struct {
 	MaxScore int
 	// Stars follow from the score, also in a practice round.
 	Stars int
-	// Earned is the length of the break really granted.
-	Earned time.Duration
 }
 
 func (g *Games) game(name string) (game.Game, error) {
@@ -569,8 +567,13 @@ func (g *Games) Answer(ctx context.Context, id string, a Answer) (AnswerResult, 
 	if commit.Grant != nil {
 		if granted {
 			res.Grant = commit.Grant
-			res.Result.Earned = commit.Grant.Until.Sub(commit.Grant.Start)
-			g.log.Info("earned break", "person", r.Person, "group", *r.Group, "until", commit.Grant.Until.UTC().Format(time.RFC3339))
+			g.log.Info("earned minutes", "person", r.Person, "group", *r.Group, "minutes", commit.Grant.Minutes)
+			// The recorded block ends now. The minutes are stored already and
+			// the next poll does the same, so a failure only delays it.
+			minute := domain.MinuteOf(now)
+			if err := g.ledger.Recompute(ctx, domain.MinuteRange{From: minute, To: minute + 1}, minute); err != nil {
+				g.log.Warn("end the recorded block", "err", err)
+			}
 			g.runner.Kick()
 		} else {
 			res.NoReward = NoRewardCapReached
@@ -593,10 +596,8 @@ func (g *Games) Abandon(ctx context.Context, id string) error {
 	return err
 }
 
-// grantFor checks a finished round's reward again and returns the grant:
-// from now, or from the end of the person's breaks already earned for the
-// group (running or queued), for the stars' part of the reward minutes,
-// never past the block's end.
+// grantFor checks a finished round's reward again and returns the grant for
+// the stars' part of the reward minutes.
 func (g *Games) grantFor(ctx context.Context, r domain.GameRound, stars int, now time.Time) (*domain.Grant, Eligibility, string, error) {
 	el, err := g.eligibility(ctx, r.Person, r.Group, now)
 	if err != nil || !el.Rewardable {
@@ -605,15 +606,9 @@ func (g *Games) grantFor(ctx context.Context, r domain.GameRound, stars int, now
 	if stars == 0 {
 		return nil, el, NoRewardLowScore, nil
 	}
-	start := el.breaksEnd
-	until := start.Add(game.Earned(stars, el.reward()))
-	if until.After(el.BlockedUntil) {
-		until = el.BlockedUntil
-	}
-	if !until.After(start) {
-		return nil, el, NoRewardBlockEnds, nil
-	}
-	return &domain.Grant{Person: r.Person, Group: *r.Group, RoundID: r.ID, CreatedAt: now, Start: start, Until: until}, el, "", nil
+	return &domain.Grant{
+		Person: r.Person, Group: *r.Group, RoundID: r.ID, CreatedAt: now, Minutes: game.Earned(stars, el.RewardMin),
+	}, el, "", nil
 }
 
 func (g *Games) eligibility(ctx context.Context, person domain.PersonID, group *domain.GroupID, now time.Time) (Eligibility, error) {
@@ -633,35 +628,26 @@ func (g *Games) eligibility(ctx context.Context, person domain.PersonID, group *
 		el.Reason = NoRewardShadow
 		return el, nil
 	}
-	states, err := g.quotas.States(ctx, domain.MinuteOf(now))
+	states, err := g.ledger.States(ctx, domain.MinuteOf(now))
 	if err != nil {
 		return el, err
 	}
+	// Earned minutes do not have to be used before more can be earned.
+	limitUsed := false
 	for _, s := range states {
-		if s.Person == person && s.Group == grp.ID && s.Blocked {
-			el.BlockedUntil = s.BlockedUntil.Time()
+		if s.Person == person && s.Group == grp.ID {
+			limitUsed = s.LimitUsed()
+			if s.Blocked {
+				el.BlockedUntil = s.BlockedUntil.Time()
+			}
 		}
 	}
-	if !el.BlockedUntil.After(now) {
+	if !limitUsed {
 		el.Reason = NoRewardNotBlocked
 		return el, nil
 	}
 	if el.MaxRounds > 0 && el.RoundsToday >= el.MaxRounds {
 		el.Reason = NoRewardCapReached
-		return el, nil
-	}
-	grants, err := g.store.Grants(ctx, now)
-	if err != nil {
-		return el, err
-	}
-	el.breaksEnd = now
-	for _, gr := range grants {
-		if gr.Person == person && gr.Group == grp.ID && gr.Until.After(el.breaksEnd) {
-			el.breaksEnd = gr.Until
-		}
-	}
-	if !el.breaksEnd.Before(el.BlockedUntil) {
-		el.Reason = NoRewardBlockEnds
 		return el, nil
 	}
 	el.Rewardable = true

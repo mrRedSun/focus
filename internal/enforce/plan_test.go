@@ -115,68 +115,6 @@ func TestBuild(t *testing.T) {
 			status: StatusBlocking, next: t0.Add(8 * time.Hour),
 		},
 		{
-			name: "an exception lasting to the block's end lifts it",
-			edit: func(in *Input) {
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Minute), Until: t0.Add(8 * time.Hour)}}
-			},
-			status: StatusExcepted, next: t0.Add(8 * time.Hour),
-		},
-		{
-			name: "an earned break lifts it for its minutes",
-			edit: func(in *Input) {
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Minute), Until: t0.Add(2 * time.Minute)}}
-			},
-			status: StatusExcepted, next: t0.Add(2 * time.Minute),
-		},
-		{
-			name: "back-to-back breaks are one continuous break",
-			edit: func(in *Input) {
-				in.Exceptions = []Exception{
-					{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(2 * time.Minute), Until: t0.Add(5 * time.Minute)},
-					{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Minute), Until: t0.Add(2 * time.Minute)},
-					{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(5 * time.Minute), Until: t0.Add(8 * time.Minute)},
-				}
-			},
-			status: StatusExcepted, next: t0.Add(8 * time.Minute),
-		},
-		{
-			name: "a queued break starts later",
-			edit: func(in *Input) {
-				in.Devices = []Device{phone}
-				in.Addresses[1] = []netip.Addr{addrA}
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(time.Minute), Until: t0.Add(4 * time.Minute)}}
-			},
-			want:   []elem{{"02:00:00:00:00:01", addrA, refresh}},
-			status: StatusBlocking, next: t0.Add(time.Minute),
-		},
-		{
-			name: "a shorter exception ends before the block",
-			edit: func(in *Input) {
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Minute), Until: t0.Add(3 * time.Minute)}}
-			},
-			status: StatusExcepted, next: t0.Add(3 * time.Minute),
-		},
-		{
-			name: "an exception that ended no longer applies",
-			edit: func(in *Input) {
-				in.Devices = []Device{phone}
-				in.Addresses[1] = []netip.Addr{addrA}
-				in.Exceptions = []Exception{{Person: 1, Group: 1, Kind: ExceptionEarned, Start: t0.Add(-time.Hour), Until: t0}}
-			},
-			want:   []elem{{"02:00:00:00:00:01", addrA, refresh}},
-			status: StatusBlocking, next: t0.Add(8 * time.Hour),
-		},
-		{
-			name: "another person's exception does not apply",
-			edit: func(in *Input) {
-				in.Devices = []Device{phone}
-				in.Addresses[1] = []netip.Addr{addrA}
-				in.Exceptions = []Exception{{Person: 2, Group: 1, Start: t0, Until: t0.Add(time.Hour)}}
-			},
-			want:   []elem{{"02:00:00:00:00:01", addrA, refresh}},
-			status: StatusBlocking, next: t0.Add(8 * time.Hour),
-		},
-		{
 			name:   "no blockable addresses",
 			edit:   func(in *Input) { in.Addresses = nil },
 			status: StatusNoAddresses, next: t0.Add(8 * time.Hour),
@@ -248,11 +186,8 @@ func TestBuild(t *testing.T) {
 				t.Fatalf("blocks = %+v, want status %s", p.Blocks, tt.status)
 			}
 			b := p.Blocks[0]
-			if b.Elements != len(tt.want) || (tt.status == StatusExcepted) != (b.Exception != nil) {
+			if b.Elements != len(tt.want) {
 				t.Errorf("block = %+v", b)
-			}
-			if b.Exception != nil && !b.Exception.Until.Equal(tt.next) && tt.next.Before(b.Until) {
-				t.Errorf("exception until = %v, want %v", b.Exception.Until, tt.next)
 			}
 			if !p.NextChange.Equal(tt.next) {
 				t.Errorf("next change = %v, want %v", p.NextChange, tt.next)
